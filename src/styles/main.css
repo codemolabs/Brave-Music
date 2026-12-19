@@ -1966,6 +1966,10 @@ webview {
    BUILT-IN RUNTIME PLAYER BAR (Offline Music Engine - OneUI Minimal Layout)
    ========================================================================== */
 
+body.stream-view-active .runtime-player-bar {
+  display: none;
+}
+
 .runtime-player-bar {
   height: 66px;
   min-height: 66px;

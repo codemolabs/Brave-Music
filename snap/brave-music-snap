@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -e
+APP_DIR="${SNAP}/opt/brave-music"
+export PATH="$APP_DIR/backend/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+export LD_LIBRARY_PATH="$APP_DIR/backend/bin:${SNAP}/gnome-platform/usr/lib/x86_64-linux-gnu:${SNAP}/gnome-platform/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+export GIO_USE_PROXY_RESOLVER="${GIO_USE_PROXY_RESOLVER:-dummy}"
+export GIO_USE_NETWORK_MONITOR="${GIO_USE_NETWORK_MONITOR:-netlink}"
+export GTK_USE_PORTAL=1
+export NO_AT_BRIDGE="${NO_AT_BRIDGE:-1}"
+exec "$APP_DIR/electron/electron" --no-sandbox --disable-dev-shm-usage "$APP_DIR/main.js" "$@"

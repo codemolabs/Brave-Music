@@ -1089,8 +1089,17 @@ document.addEventListener('DOMContentLoaded', () => {
   // 2. SPOTIFY SIGN-IN & JSON COOKIE FILE IMPORT
   // =========================================================================
 
-  btnStartSpotifyLogin?.addEventListener('click', () => startServiceSignInFlow('spotify', 'auto'));
-  btnSpotifyInAppSignin?.addEventListener('click', () => startServiceSignInFlow('spotify', 'in-app'));
+  async function openSpotifySignIn() {
+    try {
+      await window.braveApi?.openInAppProviderSignIn?.('spotify');
+      closeAuthSyncModal();
+      showToast('Finish Spotify sign-in in the Brave Music window.');
+    } catch (error) {
+      showToast('Could not open Spotify sign-in: ' + (error?.message || error));
+    }
+  }
+  btnStartSpotifyLogin?.addEventListener('click', openSpotifySignIn);
+  btnSpotifyInAppSignin?.addEventListener('click', openSpotifySignIn);
   btnCancelSpotifyLogin?.addEventListener('click', () => cancelServiceSignInFlow('spotify'));
 
   // Spotify JSON Cookies File Import
@@ -1383,6 +1392,55 @@ document.addEventListener('DOMContentLoaded', () => {
   shieldCountLabel?.addEventListener('click', () => {
     const currentText = shieldCountLabel.querySelector('.shield-count-text')?.textContent || shieldCountLabel.textContent;
     showToast(`Brave Shields Protection Active: ${currentText}`);
+  });
+
+  // Handle download overlay actions from the provider webviews through the
+  // local app bridge. Only provider URLs from the matching webview are accepted.
+  [ytWebview, spotifyWebview].forEach((webview) => {
+    if (!webview) return;
+    webview.addEventListener('ipc-message', async (event) => {
+      if (event.channel !== 'brave-music-provider-command') return;
+      const message = event.args?.[0];
+      const provider = webview.id === 'spotify-webview' ? 'spotify' : 'youtube';
+      const isCurrentProviderUrl = (value, isPlaylist) => {
+        try {
+          const url = new URL(String(value || ''));
+          if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+          if (provider === 'spotify') {
+            return url.hostname === 'open.spotify.com'
+              && /^\/(?:intl-[a-z-]+\/)?(?:track|album|playlist)\/[A-Za-z0-9]+\/?$/.test(url.pathname)
+              && (isPlaylist ? /\/(?:album|playlist)\//.test(url.pathname) : /\/track\//.test(url.pathname));
+          }
+          if (!['music.youtube.com', 'www.youtube.com', 'youtube.com'].includes(url.hostname)) return false;
+          if (isPlaylist) return url.pathname === '/playlist' && /^[\w-]+$/.test(url.searchParams.get('list') || '');
+          return url.pathname === '/watch' && /^[\w-]{11}$/.test(url.searchParams.get('v') || '');
+        } catch (_) { return false; }
+      };
+      const requestId = Number(message?.requestId);
+      const sendResult = (result) => {
+        try { webview.send('brave-music-provider-result', { ...result, requestId, type: message?.type }); } catch (_) {}
+      };
+      if (!Number.isSafeInteger(requestId) || requestId < 0) return;
+      try {
+        if (message.type === 'provider_formats') {
+          if (!isCurrentProviderUrl(message.url, false)) throw new Error('The current player link is invalid.');
+          const result = await window.braveApi.getProviderFormats({ url: message.url, provider });
+          sendResult({ formats: Array.isArray(result?.formats) ? result.formats : [] });
+        } else if (message.type === 'provider_download') {
+          if (!isCurrentProviderUrl(message.url, message.isPlaylist === true)) throw new Error('The current player link is invalid.');
+          const result = await window.braveApi.startDownload({
+            url: message.url,
+            isPlaylist: message.isPlaylist === true,
+            format: message.format,
+            audioBitrate: message.audioBitrate,
+            trackMetadata: message.trackMetadata
+          });
+          sendResult({ success: result?.success === true, error: result?.error || null });
+        }
+      } catch (error) {
+        sendResult({ success: false, error: error?.message || 'Download request failed.' });
+      }
+    });
   });
 
   // Proactive webview shield listener & fallback engine
@@ -4099,4 +4157,34 @@ document.addEventListener('DOMContentLoaded', () => {
   setupCustomDropdowns();
   loadLibrary();
   refreshAuthStatusUI();
+  const loadYouTubeMusic = () => {
+    if (!ytWebview) return;
+    const source = ytWebview.getAttribute('src') || '';
+    if (!source || source === 'about:blank') ytWebview.src = 'https://music.youtube.com';
+  };
+  let initialWidevineStatus = null;
+  window.braveApi?.onWidevineStatus?.((status) => {
+    if (!status?.pending && !status?.ready && status?.attempted) {
+      showToast('Secure playback support is unavailable. Spotify may not play protected audio until Widevine installs successfully.');
+    }
+    if (status?.ready && initialWidevineStatus && !initialWidevineStatus.ready) {
+      [ytWebview, spotifyWebview].forEach(async (webview) => {
+        if (!webview) return;
+        try {
+          const url = webview.getURL?.() || '';
+          if (!url.startsWith('https://')) return;
+          const playing = await webview.executeJavaScript(`
+            Array.from(document.querySelectorAll('audio,video')).some(media => !media.paused && !media.ended && media.readyState >= 2)
+              || Boolean(document.querySelector('[data-testid="control-button-playpause"][aria-label^="Pause" i]'))
+          `, true);
+          if (!playing) webview.reload();
+        } catch (_) {}
+      });
+    }
+  });
+  window.braveApi?.getWidevineStatus?.().then((status) => {
+    initialWidevineStatus = status || null;
+    if (status?.pending) showToast('Preparing secure playback support. Music pages are loading while setup continues.');
+    loadYouTubeMusic();
+  }).catch(loadYouTubeMusic);
 });

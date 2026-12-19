@@ -7,6 +7,12 @@ contextBridge.exposeInMainWorld('braveApi', {
   close: () => ipcRenderer.invoke('window-close'),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getPlatformInfo: () => ipcRenderer.invoke('get-platform-info'),
+  getWidevineStatus: () => ipcRenderer.invoke('get-widevine-status'),
+  onWidevineStatus: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('widevine-status', handler);
+    return () => ipcRenderer.removeListener('widevine-status', handler);
+  },
   setTaskbarProgress: (progress) => ipcRenderer.invoke('set-taskbar-progress', progress),
 
   // Library & Storage
@@ -39,6 +45,8 @@ contextBridge.exposeInMainWorld('braveApi', {
 
   // Offline Audio Download Engine & Recommendations
   startDownload: (params) => ipcRenderer.invoke('start-download', params),
+  getProviderFormats: (params) => ipcRenderer.invoke('provider-formats', params),
+  openInAppProviderSignIn: (service) => ipcRenderer.invoke('open-in-app-provider-sign-in', service),
   cancelDownload: (downloadId) => ipcRenderer.invoke('cancel-download', downloadId),
   getRecommendations: (params = {}) => ipcRenderer.invoke('get-recommendations', params),
   onDownloadProgress: (callback) => {

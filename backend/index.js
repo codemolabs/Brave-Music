@@ -78,7 +78,8 @@ class Backend {
     ipcMain.handle('get-app-version', () => require('../package.json').version || '1.0.1');
 
     // Downloads & Recommendations
-    ipcMain.handle('start-download', (event, payload) => downloadController.startDownload(event, payload));
+    ipcMain.handle('start-download', (event, payload) => downloadController.startDownload(event, payload, this.mainWindow));
+    ipcMain.handle('provider-formats', (event, payload) => downloadController.getProviderFormats(event, payload));
     ipcMain.handle('cancel-download', (event, downloadId) => downloadController.cancelDownload(event, downloadId));
     ipcMain.handle('get-recommendations', (event, payload) => {
       const downloadService = require('./services/DownloadService');

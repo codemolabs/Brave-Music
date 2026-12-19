@@ -1,15 +1,17 @@
 {
   "name": "@codemolabs/brave-music",
   "productName": "brave-music",
-  "version": "1.0.19-r",
-  "description": "Brave Music OTT Platform - Ad-free YouTube Music, Native Rust/WebKitGTK Runtime & Offline Audio Engine",
+  "version": "1.0.23-r",
+  "description": "Brave Music desktop player with embedded Chromium providers, protected playback, and offline downloads",
+  "main": "main.js",
   "scripts": {
-    "start": "bash run.sh",
+    "start": "node scripts/start.js",
     "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && cargo test --manifest-path tauri-preview/src-tauri/Cargo.toml",
     "build:rust": "cargo build --release --manifest-path tauri-preview/src-tauri/Cargo.toml",
     "build:snap": "bash Install/Linux/build-snap.sh",
     "build:deb": "bash Install/Linux/build-deb.sh",
-    "build:all": "bash Install/Linux/build-deb.sh && bash Install/Linux/build-snap.sh"
+    "build:all": "bash Install/Linux/build-deb.sh && bash Install/Linux/build-snap.sh",
+    "postinstall": "node node_modules/electron/install.js"
   },
   "repository": {
     "type": "git",
@@ -20,21 +22,36 @@
   },
   "homepage": "https://github.com/codemolabs/Brave-Music#readme",
   "os": [
-    "linux"
+    "linux",
+    "win32"
   ],
   "cpu": [
     "x64",
     "arm64"
   ],
   "files": [
+    "main.js",
+    "preload.js",
     "crates/",
     "tauri-preview/",
     "backend/",
     "src/",
+    "scripts/start.js",
     "run.sh",
     "LICENSE",
     "README.md"
   ],
+  "dependencies": {
+    "electron": "git+https://github.com/castlabs/electron-releases.git#v45.5.0+wvcus",
+    "ws": "^8.22.0"
+  },
+  "optionalDependencies": {
+    "dbus-next": "^0.10.2",
+    "mpris-service": "^2.1.2"
+  },
   "author": "Codemo Open Source Labs <cosl@codemoteams.org>",
-  "license": "GPL-3.0-or-later"
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "node": ">=22.12.0"
+  }
 }

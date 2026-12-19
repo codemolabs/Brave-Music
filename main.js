@@ -1,15 +1,14 @@
 const { app, components, BrowserWindow, ipcMain, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
 const backend = require('./backend');
 
-// Standard Google Chrome User-Agent matching underlying Chromium runtime version
-const CHROME_FULL_VERSION = (process.versions && process.versions.chrome) ? process.versions.chrome : '148.0.7778.280';
-const CHROME_MAJOR_VERSION = CHROME_FULL_VERSION.split('.')[0] || '148';
-const CHROME_USER_AGENT = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_FULL_VERSION} Safari/537.36`;
-const FIREFOX_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0';
 const SHARED_PARTITION = 'persist:bravemusic';
+const CHROME_FULL_VERSION = process.versions.chrome || '156.0.8078.109';
+const CHROME_PLATFORM_TOKEN = process.platform === 'win32'
+  ? 'Windows NT 10.0; Win64; x64'
+  : `X11; Linux ${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`;
+const CHROME_USER_AGENT = `Mozilla/5.0 (${CHROME_PLATFORM_TOKEN}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_FULL_VERSION} Safari/537.36`;
 
 function isGoogleAuthRequestUrl(targetUrl) {
   if (!targetUrl || typeof targetUrl !== 'string') return false;
@@ -53,11 +52,8 @@ if (app) {
   if (typeof app.setAppUserModelId === 'function') {
     app.setAppUserModelId('brave-music');
   }
+  // Use the embedded Chromium build's version without the Electron product suffix.
   app.userAgentFallback = CHROME_USER_AGENT;
-
-  // Natively remove AutomationControlled flag so navigator.webdriver is false
-  app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
-  app.commandLine.removeSwitch('enable-automation');
 }
 
 function isAuthUrl(targetUrl) {
@@ -126,34 +122,35 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     backgroundColor: '#0b0d13',
     webPreferences: {
       partition: SHARED_PARTITION,
-      preload: path.join(__dirname, 'src', 'js', 'auth-preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false
+      sandbox: true
     },
     icon: fs.existsSync(path.join(__dirname, 'src', 'assets', 'app-icon.png'))
       ? path.join(__dirname, 'src', 'assets', 'app-icon.png')
       : path.join(__dirname, 'src', 'assets', 'app-icon.svg')
   });
+  authWin.webContents.setUserAgent(CHROME_USER_AGENT);
 
   interactiveAuthWindow = authWin;
 
-  // Apply Firefox identity proactively for Google auth hosts and Chrome for streaming hosts
-  const applyPerUrlUa = (targetUrl) => {
-    try {
-      if (isGoogleAuthRequestUrl(targetUrl)) {
-        authWin.webContents.setUserAgent(FIREFOX_USER_AGENT);
-      } else {
-        authWin.webContents.setUserAgent(CHROME_USER_AGENT);
-      }
-    } catch (e) {}
-  };
-
-  authWin.webContents.on('did-start-navigation', (e, navUrl) => {
-    applyPerUrlUa(navUrl);
-  });
-
   authWin.webContents.on('did-finish-load', async () => {
+    if (normalizedService === 'spotify') {
+      try {
+        const current = authWin.webContents.getURL() || '';
+        if (current.startsWith('https://open.spotify.com')) {
+          const cookies = await session.fromPartition(SHARED_PARTITION).cookies.get({ url: 'https://open.spotify.com' });
+          if (cookies.some((cookie) => cookie.name === 'sp_dc')) {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('auth-sync-completed', { service: 'spotify', count: 1 });
+            }
+            setTimeout(() => {
+              if (interactiveAuthWindow === authWin && !authWin.isDestroyed()) authWin.close();
+            }, 400);
+          }
+        }
+      } catch (_) {}
+    }
     try {
       const current = authWin.webContents.getURL() || '';
       const ytmDevtoolsAuthService = require('./backend/services/YTMDevtoolsAuthService');
@@ -183,7 +180,6 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
   authWin.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
     if (!popupUrl) return { action: 'deny' };
     if (isAuthUrl(popupUrl) || popupUrl.includes('youtube.com') || popupUrl.includes('spotify.com') || popupUrl.includes('google.')) {
-      applyPerUrlUa(popupUrl);
       authWin.loadURL(popupUrl);
       return { action: 'deny' };
     }
@@ -200,7 +196,6 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     }
   });
 
-  applyPerUrlUa(startUrl);
   authWin.loadURL(startUrl).catch((err) => {
     console.warn('[Main] Auth window load warning:', err.message);
   });
@@ -220,105 +215,11 @@ function openLoginModal(authUrl, callerContents) {
   }
 }
 
-// Self-Seed CastLabs Widevine CDM directory and pointer in app userData
-function ensureWidevineCdm() {
-  const homeDir = os.homedir();
-  const cdmVersion = '4.10.3112.0';
-  const cdmBinaryName = 'libwidevinecdm.so';
-  const platformArch = 'linux_x64';
-
-  const userDataDir = path.join(homeDir, '.config', 'brave-music');
-  const targetCdmDir = path.join(userDataDir, 'WidevineCdm');
-  const targetVerDir = path.join(targetCdmDir, cdmVersion);
-  const targetPlatformDir = path.join(targetVerDir, '_platform_specific', platformArch);
-  const targetPointerFile = path.join(targetCdmDir, 'latest-component-updated-widevine-cdm');
-
-  const candidateSources = [
-    path.join(__dirname, 'WidevineCdm'),
-    '/opt/brave-music/WidevineCdm',
-    '/opt/google/chrome/WidevineCdm',
-    path.join(homeDir, '.config', 'Codex', 'WidevineCdm', cdmVersion),
-    path.join(homeDir, '.config', 'google-chrome', 'WidevineCdm', cdmVersion),
-    '/usr/lib/chromium-browser/WidevineCdm',
-    '/usr/lib/chromium/WidevineCdm'
-  ];
-
-  let sourceDir = null;
-  for (const src of candidateSources) {
-    if (src && fs.existsSync(src)) {
-      sourceDir = src;
-      break;
-    }
-  }
-
-  try {
-    fs.mkdirSync(targetPlatformDir, { recursive: true });
-
-    // Locate and copy CDM binary
-    const libCandidates = [
-      sourceDir ? path.join(sourceDir, '_platform_specific', platformArch, cdmBinaryName) : null,
-      sourceDir ? path.join(sourceDir, cdmBinaryName) : null,
-      '/opt/google/chrome/WidevineCdm/_platform_specific/linux_x64/libwidevinecdm.so',
-      path.join(homeDir, '.config', 'Codex', 'WidevineCdm', cdmVersion, '_platform_specific', 'linux_x64', 'libwidevinecdm.so')
-    ].filter(Boolean);
-
-    for (const lib of libCandidates) {
-      if (fs.existsSync(lib)) {
-        const dest = path.join(targetPlatformDir, cdmBinaryName);
-        if (!fs.existsSync(dest)) {
-          fs.copyFileSync(lib, dest);
-        }
-        break;
-      }
-    }
-
-    // Locate and copy manifest.json
-    const manifestCandidates = [
-      sourceDir ? path.join(sourceDir, 'manifest.json') : null,
-      '/opt/google/chrome/WidevineCdm/manifest.json',
-      path.join(homeDir, '.config', 'Codex', 'WidevineCdm', cdmVersion, 'manifest.json')
-    ].filter(Boolean);
-
-    for (const man of manifestCandidates) {
-      if (fs.existsSync(man)) {
-        const dest = path.join(targetVerDir, 'manifest.json');
-        if (!fs.existsSync(dest)) {
-          fs.copyFileSync(man, dest);
-        }
-        break;
-      }
-    }
-
-    // Write latest-component-updated-widevine-cdm pointer
-    const pointerContent = JSON.stringify({ Path: targetVerDir });
-    fs.writeFileSync(targetPointerFile, pointerContent);
-
-    const installedLib = path.join(targetPlatformDir, cdmBinaryName);
-    if (fs.existsSync(installedLib)) {
-      app.commandLine.appendSwitch('widevine-cdm-path', installedLib);
-      app.commandLine.appendSwitch('widevine-cdm-version', cdmVersion);
-      console.log('[Main] Widevine CDM provisioned at:', installedLib);
-      return installedLib;
-    }
-  } catch (err) {
-    console.warn('[Main] Widevine CDM provisioning notice:', err.message);
-  }
-  return null;
-}
-
-ensureWidevineCdm();
-
-if (app) {
-  // Flags for Widevine DRM, seamless autoplay and Linux Wayland/X11 webview stability
-  app.commandLine.appendSwitch('no-sandbox');
-  app.commandLine.appendSwitch('no-zygote');
-  app.commandLine.appendSwitch('disable-gpu-sandbox');
-  app.commandLine.appendSwitch('enable-features', 'WidevineCdm');
-  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-}
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
+// CastLabs' component updater installs and maintains the Widevine CDM from its
+// configured source. The app never copies a CDM from another browser profile.
 
 let mainWindow = null;
+let widevineStatus = { attempted: false, ready: false, error: null };
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -334,7 +235,7 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       webviewTag: true,
-      sandbox: false
+      sandbox: true
     },
     icon: fs.existsSync(path.join(__dirname, 'src', 'assets', 'app-icon.png'))
       ? path.join(__dirname, 'src', 'assets', 'app-icon.png')
@@ -345,6 +246,17 @@ function createWindow() {
   backend.init({ mainWindow });
 
   mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    console.log('[Main] App interface loaded.');
+    mainWindow.webContents.send('widevine-status', { ...widevineStatus });
+  });
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, url) => {
+    console.error(`[Main] App interface failed to load (${code}): ${description} ${url}`);
+  });
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Main] App renderer exited:', details);
+  });
 
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
     console.log(`[Renderer Console] ${message} (${sourceId}:${line})`);
@@ -361,10 +273,10 @@ app.on('web-contents-created', (event, contents) => {
   console.log('[App] web-contents-created:', contents.getType(), contents.id);
   const musicSession = session.fromPartition(SHARED_PARTITION);
 
-  // Apply genuine Google Chrome desktop User-Agent to every webContents and login popup
-  contents.setUserAgent(CHROME_USER_AGENT);
+  // Keep the runtime's native browser identity.
 
   if (contents.getType() === 'webview') {
+    contents.setUserAgent(CHROME_USER_AGENT);
     contents.on('console-message', (e, level, message) => {
       console.log(`[Webview Console] ${message}`);
     });
@@ -473,6 +385,23 @@ app.on('web-contents-created', (event, contents) => {
   }
 });
 
+// Open the provider's own sign-in page in an app-owned Chromium window.
+ipcMain.handle('open-in-app-provider-sign-in', (_event, service) => {
+  if (service !== 'spotify') throw new Error('Unknown provider.');
+  openInteractiveAuthWindow({ service: 'spotify' });
+  return { success: true };
+});
+
+ipcMain.handle('read-provider-overlay-source', (event) => {
+  if (event.sender.getType() !== 'webview') return '';
+  try {
+    return fs.readFileSync(path.join(__dirname, 'src', 'js', 'provider-download-overlay.js'), 'utf8');
+  } catch (error) {
+    console.warn('[Main] Could not read provider download control:', error.message);
+    return '';
+  }
+});
+
 // Window control IPC
 ipcMain.handle('window-minimize', () => {
   if (mainWindow) mainWindow.minimize();
@@ -502,6 +431,7 @@ ipcMain.handle('get-platform-info', () => ({
   isLinux: process.platform === 'linux',
   isMac: process.platform === 'darwin'
 }));
+ipcMain.handle('get-widevine-status', () => ({ ...widevineStatus }));
 
 ipcMain.handle('set-taskbar-progress', (event, progress) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -518,14 +448,23 @@ ipcMain.handle('set-taskbar-progress', (event, progress) => {
 
 // App lifecycle
 app.whenReady().then(async () => {
-  // Initialize CastLabs Widevine CDM components
+  // Register Widevine before opening the player pages so EME requests see the CDM.
   if (components && typeof components.whenReady === 'function') {
-    try {
-      await components.whenReady();
-      console.log('[Main] CastLabs Widevine CDM components initialized:', components.status());
-    } catch (err) {
-      console.warn('[Main] CastLabs components note:', err.message);
-    }
+    widevineStatus = { attempted: true, ready: false, pending: true, error: null };
+    const componentAttempt = components.whenReady().then(() => {
+      widevineStatus = { attempted: true, ready: true, pending: false, error: null };
+      console.log('[Main] Widevine components ready:', components.status());
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('widevine-status', { ...widevineStatus });
+    }).catch((err) => {
+      widevineStatus = { attempted: true, ready: false, pending: false, error: err.message };
+      console.warn('[Main] Widevine component install notice:', err.message);
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('widevine-status', { ...widevineStatus });
+    });
+    let timeout;
+    await Promise.race([componentAttempt, new Promise((resolve) => { timeout = setTimeout(resolve, 12000); })]);
+    clearTimeout(timeout);
+  } else {
+    widevineStatus = { attempted: true, ready: false, pending: false, error: 'This Chromium runtime has no Widevine updater.' };
   }
 
   // Configure shared browser storage partition for both YouTube Music & Spotify
@@ -533,56 +472,23 @@ app.whenReady().then(async () => {
     const s = session.fromPartition(SHARED_PARTITION);
     s.setUserAgent(CHROME_USER_AGENT);
 
-    // Register identity hardening + Brave Shields preloads across all frames in shared partition
-    const authPreloadPath = path.join(__dirname, 'src', 'js', 'auth-preload.js');
+    // Register the ad and tracker filter across the provider session
     const shieldsPreloadPath = path.join(__dirname, 'src', 'js', 'webview-shields.js');
     if (typeof s.registerPreloadScript === 'function') {
       try {
-        s.registerPreloadScript({ id: 'brave-identity-hardening', type: 'frame', filePath: authPreloadPath });
         s.registerPreloadScript({ id: 'brave-shields-preload', type: 'frame', filePath: shieldsPreloadPath });
-        console.log('[Main] Registered identity hardening + Brave Shields session preloads');
+        console.log('[Main] Registered Brave Shields session preload');
       } catch (err) {
         console.warn('[Main] Fallback to setPreloads:', err.message);
         if (typeof s.setPreloads === 'function') {
-          s.setPreloads([authPreloadPath, shieldsPreloadPath]);
+          s.setPreloads([shieldsPreloadPath]);
         }
       }
     } else if (typeof s.setPreloads === 'function') {
-      s.setPreloads([authPreloadPath, shieldsPreloadPath]);
+      s.setPreloads([shieldsPreloadPath]);
     }
 
-    // Sanitize headers consistently: Firefox desktop on Google Auth hosts, authentic Chrome on player hosts
-    s.webRequest.onBeforeSendHeaders((details, callback) => {
-      const headers = details.requestHeaders;
-
-      // Always strip Electron markers
-      delete headers['X-Electron'];
-      delete headers['x-electron'];
-
-      if (isGoogleAuthRequestUrl(details.url)) {
-        headers['User-Agent'] = FIREFOX_USER_AGENT;
-        delete headers['sec-ch-ua'];
-        delete headers['sec-ch-ua-mobile'];
-        delete headers['sec-ch-ua-platform'];
-        delete headers['sec-ch-ua-platform-version'];
-        delete headers['sec-ch-ua-arch'];
-        delete headers['sec-ch-ua-bitness'];
-        delete headers['sec-ch-ua-full-version-list'];
-        delete headers['sec-ch-ua-model'];
-      } else {
-        headers['User-Agent'] = CHROME_USER_AGENT;
-        headers['sec-ch-ua'] = `"Google Chrome";v="${CHROME_MAJOR_VERSION}", "Chromium";v="${CHROME_MAJOR_VERSION}", "Not?A_Brand";v="24"`;
-        headers['sec-ch-ua-mobile'] = '?0';
-        headers['sec-ch-ua-platform'] = '"Linux"';
-        headers['sec-ch-ua-platform-version'] = '"6.8.0"';
-        headers['sec-ch-ua-arch'] = '"x86"';
-        headers['sec-ch-ua-bitness'] = '"64"';
-        headers['sec-ch-ua-full-version-list'] = `"Google Chrome";v="${CHROME_FULL_VERSION}", "Chromium";v="${CHROME_FULL_VERSION}", "Not?A_Brand";v="24.0.0.0"`;
-      }
-
-      callback({ requestHeaders: headers });
-    });
-
+    // Keep Chromium-generated client hints alongside the matching runtime UA.
     // Auto-grant mediaKeySystem for Widevine DRM and audio/video playback
     s.setPermissionRequestHandler((webContents, permission, callback) => {
       const allowed = ['mediaKeySystem', 'media', 'audioCapture', 'notifications', 'pointerLock'];

@@ -1,79 +1,58 @@
-name: Release Brave Music
+name: Publish Brave Music Snap
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Build & Publish Linux Packages (Ubuntu Snap & Debian)
-    runs-on: ubuntu-latest
+  publish-snap:
+    name: Build and publish the Electron Snap
+    runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout Repository
+      - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: 'npm'
+          node-version: 22
+          cache: npm
 
-      - name: Install System Packaging Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y dpkg-dev snapd yt-dlp python3-pip python3-pil
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Install Node Dependencies
-        run: npm install
-
-      - name: Build Ubuntu Snap (.snap) Package
+      - name: Build and validate Snap package
         run: bash Install/Linux/build-snap.sh
 
-      - name: Build Linux Debian (.deb) Package
-        run: bash Install/Linux/build-deb.sh
+      - name: Create checksum
+        run: sha256sum Install/Linux/brave-music_*_amd64.snap > Install/Linux/SHA256SUMS.txt
 
-      - name: Generate SHA-256 Checksums
-        run: |
-          sha256sum \
-            Install/Linux/brave-music_*_amd64.snap \
-            Install/Linux/brave-music_*_amd64.deb > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+      - name: Keep the built package for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-music-snap-${{ github.sha }}
+          path: |
+            Install/Linux/brave-music_*_amd64.snap
+            Install/Linux/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Publish to Ubuntu Snap Store (if credentials configured)
-        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+      - name: Require configured Snap Store credentials
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          if [ -z "${SNAPCRAFT_STORE_CREDENTIALS:-}" ]; then
+            echo "SNAPCRAFT_STORE_CREDENTIALS is not configured for this repository." >&2
+            exit 1
+          fi
+
+      - name: Publish to the Snap Store stable channel
         uses: canonical/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         with:
           snap: Install/Linux/brave-music_*_amd64.snap
           release: stable
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Brave Music ${{ github.ref_name }} (Official Linux Snap & Debian)
-          tag_name: ${{ github.ref_name }}
-          files: |
-            Install/Linux/brave-music_*_amd64.snap
-            Install/Linux/brave-music_*_amd64.deb
-            SHA256SUMS.txt
-          draft: false
-          prerelease: false
-          body: |
-            ## Brave Music ${{ github.ref_name }} Official Linux Release
-
-            Provider: **Codemo Open Source Labs (COSL)** — [https://github.com/codemolabs](https://github.com/codemolabs)
-            Official Repository: [https://github.com/codemolabs/Brave-Music](https://github.com/codemolabs/Brave-Music)
-
-            ### 📦 Official Linux Installation
-            - **Ubuntu Snap Store (Official)**: `sudo snap install brave-music` (or `sudo snap install --dangerous ./brave-music_*_amd64.snap`)
-            - **Debian / Ubuntu (`.deb`)**: `sudo apt install ./brave-music_*_amd64.deb`
-
-            ### ✨ Highlights & What's New
-            - **Official Ubuntu Snap Distribution**: Native Snapcraft package (`snap/snapcraft.yaml`) and Debian (`.deb`) package.
-            - **Ultra-Smooth 60fps Scrolling**: Hardware-accelerated GPU compositing across Home, Library, Downloads, YouTube Music, and Spotify views.
-            - **Single-Instance Desktop Integration**: Enforces single-instance window focus and `StartupWMClass=brave-music` icon grouping.
-            - **Zero Telemetry**: 100% local execution with no analytics or tracking.

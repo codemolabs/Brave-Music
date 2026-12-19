@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles/main.css">
 </head>
-<body class="dark-theme">
+<body class="dark-theme stream-view-active">
 
   <!-- Top Title & Navigation Bar -->
   <header class="app-header">
@@ -118,9 +118,9 @@
     <section class="view-panel active" id="panel-yt-view">
       <webview 
         id="yt-webview" 
-        src="https://music.youtube.com" 
         partition="persist:bravemusic"
-        preload="./js/webview-shields.js">
+        webpreferences="contextIsolation=yes,sandbox=yes,nodeIntegration=no,webSecurity=yes"
+        preload="./js/provider-webview-preload.js">
       </webview>
     </section>
 
@@ -128,9 +128,9 @@
     <section class="view-panel" id="panel-spotify-view">
       <webview 
         id="spotify-webview" 
-        src="https://open.spotify.com" 
         partition="persist:bravemusic"
-        preload="./js/webview-shields.js">
+        webpreferences="contextIsolation=yes,sandbox=yes,nodeIntegration=no,webSecurity=yes"
+        preload="./js/provider-webview-preload.js">
       </webview>
     </section>
 
@@ -947,7 +947,7 @@
               </span>
               <div>
                 <p class="login-step-title" id="ytm-login-step-title">Secure Brave Music Sign-In</p>
-                <p class="login-step-desc" id="ytm-login-step-desc">Opens Brave Music's hardened sign-in window (bypasses Google embedded browser blocks and works natively in Snap &amp; desktop installs) and refreshes your music player automatically.</p>
+                <p class="login-step-desc" id="ytm-login-step-desc">Opens YouTube sign-in in a Brave Music window and shares that session with the embedded player.</p>
               </div>
             </div>
 
@@ -1033,7 +1033,7 @@
               </span>
               <div>
                 <p class="login-step-title" id="spotify-login-step-title">Secure Brave Music Sign-In</p>
-                <p class="login-step-desc" id="spotify-login-step-desc">Opens Brave Music's hardened sign-in window (works natively in Snap &amp; desktop installs) and syncs your Spotify session and playlists automatically.</p>
+                <p class="login-step-desc" id="spotify-login-step-desc">Opens Spotify sign-in in a Brave Music window and shares that session with the embedded player.</p>
               </div>
             </div>
 

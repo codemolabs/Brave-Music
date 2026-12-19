@@ -15,15 +15,15 @@ An open-source desktop music streaming and offline audio engine combining YouTub
   <tr>
     <td align="center" width="130">
       <img src="https://api.iconify.design/logos/linux-tux.svg" width="36" height="36" alt="Linux" /><br/>
-      <b>Linux</b>
+      <b>Linux (current)</b>
     </td>
     <td align="center" width="130">
       <img src="https://api.iconify.design/simple-icons/windows11.svg?color=%230078D4" width="36" height="36" alt="Windows" /><br/>
-      <b>Windows</b>
+      <b>Windows (planned)</b>
     </td>
     <td align="center" width="130">
       <img src="https://api.iconify.design/simple-icons/android.svg?color=%233DDC84" width="36" height="36" alt="Android" /><br/>
-      <b>Android</b>
+      <b>Android (planned)</b>
     </td>
   </tr>
 </table>
@@ -32,12 +32,12 @@ An open-source desktop music streaming and offline audio engine combining YouTub
 
 ## Overview
 
-Brave Music brings together streaming services, DRM-protected playback, and a native C++ audio engine in a single, lightweight desktop client built for performance and privacy.
+Brave Music embeds the original Spotify and YouTube Music web players in an app-owned Chromium window, with a floating download control and an offline library. Linux is the current packaged target. Windows and Android are planned and are not supported release targets yet.
 
-- **Unified Streaming**: Seamless YouTube Music and Spotify Web playback in one interface with Widevine DRM support.
-- **Dual-Mode Authentication**: Sign in safely via your Default Browser (auto-syncing into `persist:bravemusic` browser memory) or sign in directly inside app webviews, with Emergency `.json` cookie recovery.
-- **Self-Contained Download & Playlist Engine**: Bundled `backend/bin/` (`yt-dlp` + `node` EJS solver + `ffmpeg` / `ffprobe`) extracts full **Spotify Playlists, Personalized Mixes, Albums, and YouTube Playlists/Mixes** in exact `1..N` provider sequence to 320kbps MP3 (with ID3v2 tags), FLAC, M4A, or MP4.
-- **Collections Bento Library & Audio Player**: Clean 2x2 collage collection cards, audio format badges, Range-seeking HTTP audio player, and Linux MPRIS2 media key integration.
+- **Unified Streaming**: YouTube Music and Spotify Web run inside the app. Protected playback depends on provider support for the specific operating system and embedded runtime.
+- **In-App Authentication**: Spotify sign-in opens in a separate Brave Music window and shares its private browser session with the Spotify player.
+- **Floating Download Control**: A movable button appears while Spotify or YouTube Music is playing. It can download the current track or its playlist, mix, or album with available source qualities and MP3, M4A, or FLAC output.
+- **Offline Music Library**: Manage downloaded tracks and playlists, play local audio, and use Linux MPRIS media controls.
 - **Zero Telemetry**: Completely self-contained and on-device. No telemetry, no activity tracking, and no forced accounts.
 
 ## Application Showcase
@@ -48,7 +48,7 @@ Brave Music brings together streaming services, DRM-protected playback, and a na
 <p><sub>Integrated music discovery and streaming via YouTube Music</sub></p>
 
 <img src="testimonials/spotify.png" alt="Spotify Web Player Interface" width="90%"/>
-<p><sub>DRM-compatible Spotify Web playback via CastLabs Widevine CDM</sub></p>
+<p><sub>Spotify Web Player inside the app</sub></p>
 
 <img src="testimonials/downloads.png" alt="Offline Music Downloads and Local Library" width="90%"/>
 <p><sub>Native C++ offline music management and download engine</sub></p>
@@ -76,7 +76,17 @@ npx @codemolabs/brave-music
 # or: npm install -g @codemolabs/brave-music
 ```
 
-### Linux (Ubuntu Snap — Official Recommended)
+### Linux (Debian / Ubuntu `.deb` — Recommended)
+
+Build and install the standalone app with its own Chromium player:
+
+```bash
+npm install
+npm run build:deb
+sudo apt install ./Install/Linux/brave-music_1.0.23-r_amd64.deb
+```
+
+### Linux (Ubuntu Snap — Existing Package)
 
 ```bash
 # Install directly from the Ubuntu Snap Store
@@ -88,31 +98,26 @@ sudo snap install --dangerous ./brave-music_1.0.19-r_amd64.snap
 brave-music
 ```
 
-### Linux (Debian / Ubuntu `.deb`)
+### Local Development
 
 ```bash
-wget https://github.com/codemolabs/Brave-Music/releases/latest/download/brave-music_1.0.19-r_amd64.deb
-sudo apt install ./brave-music_1.0.19-r_amd64.deb
-brave-music
+npm install
+npm start
 ```
 
-### Modern Cross-Platform Stack (Rust + Native Webview)
+### Windows and Android roadmap
 
-```bash
-# Launch the high-performance native stack (preview)
-./run.sh --new-stack
-```
+Windows desktop is planned to use the same pinned CastLabs Electron runtime as Linux, with Windows downloader binaries and system media controls added before release. Android is planned as a separate Tauri application using Android System WebView and Android-native media and storage dependencies. Android will not install Electron or reuse Linux binaries. Neither target has a released installer or APK yet.
 
 ## Technical Architecture
 
 | Layer | Component | Implementation |
 | :--- | :--- | :--- |
-| **Desktop Shell** | CastLabs Chromium Electron | Hardware-decoded Widevine CDM streaming + `persist:bravemusic` memory |
-| **Native Stack Preview** | Rust + OS Native Webviews | Modular cross-platform stack (`tauri-preview` & `crates/brave-music-core`) |
+| **Desktop Shell** | CastLabs Chromium Electron | Embedded Spotify and YouTube Music players; protected playback is runtime/provider dependent |
 | **Audio & Streaming** | Built-in HTTP Range Server & Musikcube | Multi-threaded local streaming engine with instant 206 Partial Content seeking |
 | **Downloader & Tagging** | Self-Contained `backend/bin/` Engine | Bundled `yt-dlp`, `node` EJS solver, `ffmpeg`/`ffprobe`, Spotify Pathfinder + YouTube sequential playlist extraction, 320kbps MP3 ID3v2 tagging |
 | **Privacy & Shields** | Throttled Brave Shields Engine | Declarative network filtering and debounced DOM ad suppression |
-| **System Integration** | Linux MPRIS2 | Native system media controls and taskbar playback synchronization |
+| **System Integration** | Linux MPRIS2 | Linux media controls; Windows SMTC and Android MediaSession remain planned |
 
 ## Documentation
 

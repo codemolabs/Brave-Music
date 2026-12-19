@@ -1,21 +1,31 @@
-# Brave Music Rust and Cross-Platform Porting Plan
+# Brave Music Cross-Platform Porting Plan
 
-**Status:** Updated per user directive: Preserving the complete installed Debian package (`/opt/brave-music/`) frontend UI, features, in-app embedded streaming views, and offline engine, while migrating away from Electron to a modern cross-platform stack (Rust core + native multi-platform webviews) supporting Linux, Windows, and Android.
+**Current direction (2026-12-19):** Keep Spotify and YouTube Music inside Brave Music. Linux and Windows desktop builds use the app-owned CastLabs Electron runtime. Android is a separate Tauri/Android WebView target with Android-native media dependencies. This supersedes earlier external-browser handoff decisions in the historical log below.
 
 **Scope:** Linux desktop (deb/rpm), Windows desktop (msi/exe), and Android (apk).
 
 **Plan owner:** Brave Music maintainers.
 
-**Current baseline:** Installed Debian package v1.0.18 (`/opt/brave-music/`).
+**Current baseline:** Source version 1.0.23-r. Windows and Android builds remain future work.
 
 ## 1. Executive decision
 
-Retain 100% of the current HTML, CSS, and JavaScript interface, visual tokens (dark theme, 58px header, 54px bottom player bar), and offline features as established in the installed release. Replace the Electron shell with a cross-platform stack:
-1. **Shared Rust Core (`brave-music-core`):** High-performance domain engine managing library JSON persistence, download orchestration, audio stream serving, and platform adapters.
-2. **Embedded In-App WebViews with Full Page View Navigation:** Streaming providers (YouTube Music and Spotify) run INSIDE the application window using platform-native webviews (Windows WebView2, Android System WebView, Linux WebKitGTK/embedded engine) with complete Back (`<`) and Forward (`>`) page view navigation, reload logic, and responsive view switching.
-3. **Universal API Bridge (`appApi.js`):** A unified JavaScript bridge exposing `window.braveApi` to decouple the frontend from Electron IPC, mapping calls to the active native runtime.
+Keep the current HTML/CSS/JavaScript interface, embedded provider views, download control, and offline library. Use dependencies that match each target:
+1. **Linux and Windows desktop:** CastLabs Electron pinned to `45.5.0+wvcus`, which downloads the correct platform runtime at install time. Keep provider pages in app-owned webviews and maintain a shared session partition.
+2. **Android:** Use the Tauri Android shell and Android System WebView. Do not install or bundle Electron, Linux binaries, MPRIS, or desktop-only media libraries into the Android build.
+3. **Shared services:** Keep app-level request/response contracts stable. Move platform-specific file, media, download, and lifecycle code behind the platform adapters as those targets are implemented.
 
-**Decision record (2026-11-12):** Implement a unified cross-platform stack supporting Linux, Windows, and Android. Maintain embedded provider playback and complete in-app page viewing inside the client. Do not discard in-app streaming or eject the user to external browsers. Preserve all user library data, downloads, and playback capabilities across migrations.
+**Decision record (2026-12-19):** Do not replace embedded playback with a browser extension or an external browser. Validate sign-in, EME/Widevine, downloads, and page controls in each target's own embedded runtime before claiming support.
+
+### Dependency ownership by target
+
+| Target | Shell and web runtime | Target-only dependencies | Explicitly excluded |
+|---|---|---|---|
+| Linux desktop | CastLabs Electron `45.5.0+wvcus`; embedded Chromium webviews | D-Bus/MPRIS, Linux `yt-dlp`/`ffmpeg`/Musikcube binaries, `.deb` system libraries | Android SDK/NDK and Android Media3 |
+| Windows desktop (planned) | Same pinned CastLabs Electron release and embedded Chromium webviews | Windows `yt-dlp.exe`/`ffmpeg.exe`, Windows installer/signing, Windows media controls | D-Bus/MPRIS, Linux ELF binaries and Linux library paths |
+| Android (planned) | Tauri v2 with Android System WebView | Android SDK/NDK, Gradle, Android media/session and scoped-storage adapters | Electron/Node desktop runtime, D-Bus/MPRIS, Linux binaries and `.deb` libraries |
+
+The npm root package is for desktop only (`linux` and `win32`). Keep its lockfile aligned to the exact CastLabs release. Android must have its own Cargo/Tauri and Gradle dependency locks; do not add Android support by widening the npm `os` field. The current Linux build only produces an `amd64` `.deb`; the Windows and Android rows are dependency plans, not working release artifacts.
 
 ## 2. Goals and non-goals
 
@@ -42,16 +52,16 @@ The repository has a coherent separation between UI, Electron main/preload, back
 
 | Current area | Evidence | Porting implication |
 |---|---|---|
-| Packaging | `package.json` declares `os: ["linux"]`, and only `build:deb` exists. `Install/Linux/build-deb.sh` builds amd64 only, copies the full `node_modules`, seeds Widevine from `/opt/google/chrome` when present, and creates a launcher using `--no-sandbox`. | Add target-specific build, signing, packaging, and release jobs; review CDM redistribution; do not advertise unbuilt targets. |
-| Shell and UI bridge | `main.js` uses Electron `BrowserWindow`, session partitions, IPC, and Electron webContents; `preload.js` exposes `window.braveApi`. | Introduce a documented `appApi` and Rust/Tauri adapter. Migrate UI calls through that API while preserving the Electron adapter for rollback. |
-| Remote streaming | `src/index.html` embeds YouTube Music and Spotify in Electron `<webview>` tags. | Provide native in-app WebViews across platforms (WebView2 on Windows, Android System WebView on Android, native WebKitGTK/embedded engine on Linux). Preserve in-app streaming with Back/Forward navigation. |
-| Browser assumptions | The main process forces a Linux desktop user agent, patches Client Hints, and disables `AutomationControlled`. | Remove platform spoofing and automation-flag manipulation. Use each runtime's normal identity and test real provider behavior. |
-| Widevine | `main.js` searches for Linux `libwidevinecdm.so` at Linux-specific paths and passes Electron-specific CDM switches. The dependency is a CastLabs Electron build. | Remove CDM discovery and bundling from the replacement. Verify that playback works in the selected external browser; do not copy a CDM or browser profile. |
+| Packaging | `package.json` allows Linux and Windows desktop installs; the current build script creates an amd64 `.deb` only. Electron is pinned to CastLabs `45.5.0+wvcus`. | Add Windows packaging and Android-specific Gradle/Tauri build jobs. Keep the Linux `.deb` dependencies out of Android. |
+| Shell and UI bridge | `main.js` uses Electron `BrowserWindow`, session partitions, IPC, and webviews; `preload.js` exposes `window.braveApi`. | Keep this desktop adapter for Linux and Windows. Use a Tauri adapter for Android and preserve shared API contracts. |
+| Remote streaming | `src/index.html` embeds YouTube Music and Spotify in sandboxed Electron `<webview>` tags. | Keep in-app views on desktop; build and verify Android System WebView in-app separately. Do not route playback through extensions or external browser tabs. |
+| Browser assumptions | The desktop UA is derived from the exact embedded Chromium version to avoid the unsupported Electron product suffix. | Keep runtime and UA versions in sync; do not use a stale hard-coded version or fake platform hints. Verify provider login on each runtime. |
+| Widevine | CastLabs' component updater installs Widevine at runtime; the `.deb` does not redistribute the CDM. | Keep the desktop runtime current and verify EME/CDM status. Android uses its own WebView DRM stack and needs a separate device-level playback check. |
 | Native audio | Musikcube is checked in as Linux binaries and `.so` files; its service sets `LD_LIBRARY_PATH`, uses Linux paths, and launches a daemon. | Keep it only on supported desktop targets until native builds and runtime behavior are proven. Android requires a mobile audio lifecycle design. |
 | Downloads and storage | `DownloadService` spawns external binaries; `appConfig.js` uses Linux home paths and resolves tools from Linux paths. | Add per-platform binary resolution and packaging, Android scoped-storage handling, process cancellation, and a data migration. |
 | OS integration | MPRIS is implemented through D-Bus; file pickers, taskbar progress, and folders are routed through Electron. | Define Linux, Windows, and Android implementations behind common interfaces. |
-| Security posture | `BrowserWindow` specifies `sandbox: false`; `npm start` and the Debian launcher use `--no-sandbox`. Remote sites are embedded in the app. | Tauri hosts only local app UI; providers open externally. Remove spoofing and cookie import, validate all app commands, and ship no production `--no-sandbox` setting. |
-| Architecture claims | The npm metadata lists Linux x64 and ARM64, while the committed desktop package is amd64 and includes Linux-native engine files. | Establish and test each exact OS/CPU package combination before marking it supported. |
+| Security posture | The local desktop UI and provider webviews use context isolation and sandboxing; download commands validate provider URLs. | Keep the local UI bridge narrow, validate all provider IPC, and do not ship `--no-sandbox` or browser extensions. |
+| Architecture claims | The npm desktop metadata allows Linux/Windows x64 and ARM64, while the Linux package is amd64 and includes Linux-native engine files. | Establish and test each exact OS/CPU package combination before marking it supported; Android has a separate ABI matrix. |
 
 ## 4. Target architecture
 
@@ -63,10 +73,10 @@ Existing HTML/CSS/JS UI (Identical to installed DEB baseline)
         ├── Built-in Audio Player Bar (54px) & Offline Library View
         └── In-App Navigation Bar (< Back, > Forward, Reload)
 
-Cross-Platform Native Shells
-  ├── Windows: WebView2 (Chromium with native Widevine DRM & hardware acceleration)
-  ├── Android: Android System WebView + Foreground MediaSessionService (Media3)
-  └── Linux: WebKitGTK / Wry / Embedded Chromium
+Platform Shells
+  ├── Linux: CastLabs Electron 45.5.0+wvcus + embedded Spotify/YT Music webviews
+  ├── Windows: same CastLabs Electron dependency + Windows packaging and media adapters
+  └── Android: Tauri + Android System WebView + Media3/MediaSessionService
 
 Shared Rust Core (brave-music-core)
   ├── Library & playlist engine (atomic JSON, backward compatible)
@@ -78,12 +88,7 @@ Shared Rust Core (brave-music-core)
 ### In-App Streaming & Page View Architecture
 1. **In-App Streaming Guaranteed:** YouTube Music (`https://music.youtube.com`) and Spotify (`https://open.spotify.com`) run directly INSIDE the application viewports.
 2. **Page View Navigation Logic:** The app header contains Back (`<`) and Forward (`>`) buttons alongside reload controls. When deep-browsing inside YouTube Music or Spotify, the app maintains the guest navigation history stack, enabling full traversal with enabled/disabled button states and keyboard shortcuts (`Alt+Left`, `Alt+Right`).
-3. **DRM & Streaming Parity:**
-   - On Windows, WebView2 provides hardware DRM and Widevine support out of the box.
-   - On Android, Android System WebView provides native hardware-backed Widevine L3/L1 DRM for full Spotify web playback.
-   - On Linux, embedded webview runtimes or dedicated CDM paths are maintained.
-
-Tauri's opener plugin lists Linux, Windows, and Android support; on mobile it opens the URL using the system default browser unless the optional in-app-browser mode is explicitly selected. Keep external browser mode as the default. Android's `ACTION_VIEW` resolves through the system to a browser or registered app and reports when no handler exists. See [Tauri opener](https://v2.tauri.app/plugin/opener/), [Android web intents](https://developer.android.com/guide/components/intents-common#Browser), and [Android browser handoff guidance](https://developer.android.com/training/package-visibility/use-cases#open-urls-in-a-browser).
+3. **DRM and streaming parity:** the desktop runtime installs Widevine through CastLabs' updater. Android WebView support, provider sign-in, audio focus, and protected playback must be verified on physical devices before release; do not infer support from desktop results.
 
 #### Brave source review (not selected for implementation)
 
@@ -121,28 +126,27 @@ Host-specific migration inventory already confirmed:
 
 **Gate 0:** maintainers sign off on supported target versions, feature parity expectations, provider feature fallbacks, and a baseline Linux regression checklist.
 
-### Phase 1 — External browser handoff and security proof
+### Phase 1 — Embedded provider runtime and security proof
 
-Build the Tauri local UI and a fixed-provider opener. Test the handoff on Linux first, then Windows and Android. The Tauri webview must load only app-owned local content. Verify:
+Keep the Linux desktop build as the baseline, prove the matching Windows desktop runtime, then prototype the Android in-app WebView. Verify:
 
-- `youtube` opens only `https://music.youtube.com/`; `spotify` opens only `https://open.spotify.com/`.
-- Requests for arbitrary URLs, unknown providers, `file:`, `javascript:`, and custom schemes are rejected.
-- The OS uses the user's expected browser or registered provider app; missing handlers show a useful error and copy-link fallback.
-- The provider browser retains its own sign-in/session across browser restarts. The app neither reads nor imports that profile.
-- Actual provider playback, including protected content where required, works in the chosen browser. The app reports the handoff and does not claim playback state it cannot observe.
-- The local Tauri UI cannot be navigated to remote origins and remote provider pages cannot access Tauri commands or local files.
-- On Android, compare external `ACTION_VIEW` handoff with Tauri's Custom Tabs option on physical devices; use whichever preserves provider playback/login and return-to-app behavior.
+- The embedded views load only the intended YouTube Music or Spotify origin; redirects and arbitrary URL requests are validated.
+- Sign-in opens in an app-owned window sharing the provider webview's app partition.
+- Spotify and YouTube Music load in the app, show the movable download control during playback, and hide it while idle.
+- EME/Widevine status is available and protected playback is checked on the exact OS/runtime combination.
+- Remote provider content cannot invoke arbitrary local commands or read unrelated local files.
+- Android is checked on physical devices for sign-in, WebView DRM, audio focus, touch interaction, and app lifecycle behavior.
 
-**Gate 1:** approve a target when the local shell is secure and the provider URL opens in a supported browser with real playback. Browser playback is an external-browser capability, not an embedded app feature. If no supported browser is available, mark provider playback unavailable and leave the local library usable.
+**Gate 1:** approve a target when secure in-app sign-in and provider playback work in its embedded runtime. If a platform cannot provide protected playback, mark that feature unavailable there and keep the local library usable.
 
 ### Phase 2 — Platform-neutral API and data contracts
 
 1. Document the operations now exposed by `preload.js`: app/window info, library, playlist, media, downloads, shields, auth, events, and OS integration.
 2. Define request/response/event schemas, error codes, cancellation semantics, and versioning. Create typed frontend wrappers while preserving current UI behavior.
 3. Separate domain logic and data models from Electron, `process.platform`, filesystem paths, and OS process calls.
-4. Add contract tests for every operation and event. Keep Electron as the production Linux app until Tauri local-app parity and browser handoff are demonstrated.
+4. Add contract tests for every operation and event. Keep Electron for Linux and Windows desktop while the Android Tauri adapter is developed and verified.
 
-**Gate 2:** the Tauri UI and Rust adapter pass API contract checks for local-library operations. Provider buttons open only the two approved external URLs, and the intentional change from embedded to browser-owned playback is documented in the UI. Contract tests pass.
+**Gate 2:** desktop and Android adapters pass the same API contract checks. Provider pages remain app-owned embedded views; downloads only accept validated Spotify or YouTube Music URLs from those views.
 
 ### Phase 3 — Rust core and persistence migration
 
@@ -161,8 +165,8 @@ Use OS application-data directories and OS credential storage where supported. K
 ### Phase 4 — Platform adapters and native media
 
 - **Linux:** replace MPRIS implementation behind a platform interface; build packages for each declared architecture; verify dependencies on clean systems. Decide whether to retain Musikcube or build/replace it only after validating its native dependencies and audio outputs.
-- **Windows:** build the Tauri app and installer with the pinned Windows toolchain; use WebView2 only for the local UI and open providers in the default browser. Provide file dialogs, paths, taskbar/media controls, audio output, uninstall/upgrade, and signing.
-- **Android:** implement a mobile layout and native storage/file picking. Move local background playback into an Android media service, using Media3/MediaSessionService where appropriate; Android requires an app lifecycle-aware service and media-playback foreground-service configuration. See [Android background playback](https://developer.android.com/media/media3/session/background-playback). Test app pause, process death, screen lock, audio focus, Bluetooth controls, and battery restrictions.
+- **Windows:** package the pinned CastLabs Electron desktop runtime for Windows and include matching yt-dlp/ffmpeg binaries. Keep Spotify and YouTube Music inside the app. Add Windows file, taskbar, and media-session adapters.
+- **Android:** use Tauri and Android System WebView for in-app provider pages. Implement mobile layout, native storage/file picking, and local background playback with Media3/MediaSessionService. Test app pause, process death, screen lock, audio focus, Bluetooth controls, and battery restrictions.
 - **Downloads:** choose an explicit strategy per platform: bundled/managed downloader executable, user-installed dependency where appropriate, or no downloader on restricted targets. Verify architecture, updates, executable permissions, cancellation, and licensing. Do not assume a Linux binary or PATH lookup works on Windows/Android.
 
 **Gate 4:** every platform adapter passes its native integration tests on a clean install and upgrade install.
@@ -187,12 +191,12 @@ Use OS application-data directories and OS credential storage where supported. K
 
 ## 6. Risk register
 
-Likelihood and impact are initial planning estimates: **H** high, **M** medium, **L** low. Re-score after Linux and mobile handoff prototypes.
+Likelihood and impact are initial planning estimates: **H** high, **M** medium, **L** low. Re-score after Windows and Android embedded-provider prototypes.
 
 | ID | Risk | Likelihood / impact | Mitigation and required evidence | Owner / gate |
 |---|---|---|---|---|
-| R1 | A device has no suitable HTTPS browser/handler or routes links to an unexpected app. | M / High | Use the Tauri opener with fixed provider URLs; show handler errors and copy-link fallback; verify Linux MIME handlers, Windows defaults, and Android intents. | Platform owner / Gate 1 |
-| R2 | External handoff loses embedded playback controls and unified session state. | H / High | Make the UX explicit; let the browser own provider media controls; keep app media controls scoped to local files; test returning to the app. | Product owner / Gate 1 |
+| R1 | A target webview rejects provider sign-in or protected playback. | M / High | Test app-owned webviews and shared session per OS; report unavailable DRM accurately and keep local playback usable. | Platform owner / Gate 1 |
+| R2 | Separate webview implementations lose shared playback and session behavior. | H / High | Keep shared API contracts; test sign-in, playback state, and overlay behavior on Linux, Windows, and Android. | Product owner / Gate 1 |
 | R3 | Provider page or query data reaches arbitrary opener targets via injection. | M / Critical | Accept a provider enum only; map it to constant HTTPS URLs in Rust; keep general opener commands unavailable to UI; negative-test schemes, hosts, redirects, and malformed payloads. | Security reviewer / Gate 1 |
 | R4 | Users expect Electron cookies/auth profiles to migrate into the browser. | H / High | Never copy cookies or browser databases; explain that provider sign-in is owned by the browser; preserve legacy profile until user confirms cutover. | Product/data owner / Gate 3 |
 | R5 | Provider behavior, DRM policy, or browser support changes. | M / High | Test supported browser releases periodically; do not bypass DRM; provide clear unavailable status and keep the local library working. | Browser compatibility owner / ongoing |
@@ -229,7 +233,7 @@ Tests in this section are required before implementation phases are considered c
 | Integration | Temporary data directories; import/export; interrupted/cancelled downloads; child process cleanup; media streaming/range requests; settings and library migration; old and corrupt files. | No lost user data, orphan processes, hangs, or partial writes reported as success. |
 | Security | Remote content attempts native command invocation, local-file access, arbitrary URL/scheme opening, path traversal, malformed payloads, unauthorized navigation, asset-protocol scope bypass, and credential/log inspection. | All unauthorized access is denied; secrets are absent from logs and test artifacts; only intended app commands are callable from trusted UI, and unlisted local files cannot be streamed. |
 | UI/E2E | First launch, provider navigation, sign-in/logout, play/pause, local library, playlist, download, import, folder selection, app restart, and error/empty states. | All supported flows pass using packaged builds, not only dev mode. |
-| External browser handoff | Provider ID to fixed URL mapping, default-handler launch, missing-handler error, return to app, sign-in/session, normal and protected playback in the browser. | Only approved fixed HTTPS URLs open; the app does not read browser profiles or claim playback state; provider playback is recorded per supported browser/OS. |
+| Embedded provider runtime | Provider URL validation, app-owned sign-in/session, embedded page load, EME/Widevine status, playback state, movable download control and quality options. | Only the intended provider origins load; sign-in and protected playback work per declared OS/runtime; the control appears during playback and hides while idle. |
 | Platform integration | Linux MPRIS and clean packages; Windows install/update/uninstall, file picker, media controls; Android SAF, MediaSession, notification, audio focus, background playback. | Native controls and lifecycle behavior work on declared OS versions and hardware. |
 | Release | Signatures, checksums, dependency/license reports, clean install/upgrade/uninstall, first launch, rollback, artifact architecture. | Artifacts install on clean systems, signatures validate, data survives upgrade, and rollback is documented and exercised. |
 
@@ -238,10 +242,10 @@ Tests in this section are required before implementation phases are considered c
 Before public release, test at least:
 
 - **Linux:** each declared distribution family and CPU architecture; Wayland and X11 if both are claimed; clean install and upgrade; MPRIS with at least one desktop environment.
-- **Windows:** each declared CPU architecture and minimum supported Windows version; standard user install/update/uninstall; default-browser handoff and return to the local app.
-- **Android:** emulator plus physical device; at least two Android API levels within declared support; ARM64 at minimum; one device with a different WebView provider/version if available; background playback and scoped-storage denial/approval.
+- **Windows:** each declared CPU architecture and minimum supported Windows version; standard user install/update/uninstall; embedded Spotify/YT Music login and playback with the pinned CastLabs runtime.
+- **Android:** emulator plus physical device; at least two Android API levels within declared support; ARM64 at minimum; one device with a different WebView provider/version if available; embedded provider login/DRM, background playback and scoped-storage denial/approval.
 - **All targets:** fresh profile, existing library migration (including a legacy write racing the copy), no network at first launch, interrupted network, unavailable provider, missing/wrong browser handler, denied filesystem permission, app restart, and app upgrade. Verify the local library remains usable when streaming is unavailable and the old source remains recoverable.
-- **External handoff acceptance:** test both allowlisted IDs and invalid IDs, arbitrary URL/scheme payloads, launch failure, browser login/session, protected playback where the browser supports it, and returning to the app. Confirm no browser profile or cookie access occurs.
+- **Embedded provider acceptance:** test provider host validation, arbitrary URL/scheme payloads, app-owned login/session, protected playback, overlay visibility/drag/quality selection, and download completion from the app-owned webviews. Confirm no external browser profile is accessed.
 
 ### Phase 1 DRM and provider test record
 
@@ -265,10 +269,10 @@ For every OS/runtime/device tuple, record:
 
 1. OS version, CPU/ABI, default browser and version, app build identifier.
 2. Provider identifier and the exact fixed destination opened.
-3. Whether sign-in and normal/protected playback work in the external browser.
-4. Whether returning to the app works and whether local library functions remain available.
+3. Whether sign-in and normal/protected playback work inside the app-owned provider view.
+4. Whether switching app tabs preserves the provider session and the local library remains available.
 5. Missing-handler and malformed-provider error behavior.
-6. Security result: no arbitrary URL accepted, no provider page inside Tauri, no browser profile/cookie access.
+6. Security result: no arbitrary URL accepted, provider page remains in its intended webview, and no external browser profile/cookie access.
 7. Decision: supported, supported with limitation, or unsupported; owner and fallback.
 
 Never put real passwords, cookies, OAuth tokens, or proprietary DRM binaries in test reports or fixtures.
@@ -292,12 +296,12 @@ Work through these ordered gates; the parenthesized status reflects this migrati
 
 1. **Support matrix and behavior baseline** (in progress): document exact target versions and record Linux v1.0.18 critical-flow behavior.
 2. **Credential/data inventory** (partially complete): Linux data roots and package identities are recorded; finish classifying every token, settings field, cache, and download location without copying browser state.
-3. **Tauri handoff and local-library preview** (build/tests complete; runtime review pending): verify default-handler launch, missing-handler fallback, import UX, and playlist persistence in the packaged Linux preview.
-4. **Provider/auth redesign** (preview implemented): remove embedded provider views and cookie/CDP login from the replacement; sign-in stays in the browser profile. Keep legacy Electron behavior only for rollback.
+3. **Tauri local-library preview** (build/tests complete; runtime review pending): verify the preview's local UI, import UX, and playlist persistence. It is not yet the Android app shell.
+4. **Provider/auth implementation** (in progress): keep embedded provider views, use an app-owned shared session for sign-in, and remove stale user-agent shims. Maintain the mobile implementation separately from Electron desktop dependencies.
 5. **Frontend bridge contract** (pending): specify and test the app API; preserve the Electron adapter until cutover.
 6. **Rust workspace integration** (partial): connect the core crate to Tauri library/playlist commands, then add contract tests and remaining settings/media/download services.
 7. **Linux parity migration** (partial): complete storage/settings migration, local playback/downloads/MPRIS, idempotent recovery, packaged install/upgrade, and rollback while preserving Electron.
-8. **Native app targets** (pending): build Windows and Android Tauri artifacts on supported native toolchains; verify UI, browser handoff, storage, audio lifecycle, signing, and upgrades on each target.
+8. **Native app targets** (pending): package Windows with the matching CastLabs Electron runtime; build Android with Tauri and Android WebView dependencies; verify embedded streaming, storage, audio lifecycle, signing, and upgrades on each target.
 9. **Platform adapters and release pipelines** (pending): implement Windows packaging/media controls and Android storage/Media3 lifecycle against the shared API; only claim features proven on devices.
 10. **Release hardening and Electron retirement** (pending): complete security review, SBOM/licenses/signing, staged release, migration, backup and rollback exercise; after all acceptance gates, remove the confirmed legacy app packages while retaining user data.
 
@@ -346,7 +350,7 @@ Work through these ordered gates; the parenthesized status reflects this migrati
   - Rebuilt and verified release package (`Brave Music Preview_0.2.0_amd64.deb`) and placed the release binary in `/home/uzairserver/.cargo/bin/brave-music-linux-preview`, updating the local desktop entry.
 - **Verification:** All 14 core tests and 6 preview tests pass; Clippy clean with `-D warnings`; release binary builds cleanly and verified with launch smoke test confirming both child webviews initialize on startup.
 - Updated Ubuntu 26.04.1 LTS APT packages with the user's sudo authorization: Chrome `157.0.8103.50` → `157.0.8103.78`, `libmysqlclient24` `8.4.11` → `8.4.13`, `snapd` `2.77.1` → `2.78`, plus the four related distro/software-properties packages. APT simulation reports 0 pending upgrades; no reboot-required marker is present. Refreshed the available Snap app/runtime revisions (Chromium, VS Code, Firefox, GNOME runtime, snapd, and base runtimes). Brave Snap `1.99.55` → `1.99.56` is still pending because Snap refuses to replace the active application while its processes are running; no browser processes were terminated. No distribution release upgrade was performed.
-- Production Linux app and both user data roots remain untouched. Do not remove legacy packages until local-library parity, backup/restore, browser handoff, packaged install/upgrade, and rollback pass.
+- Production Linux app and both user data roots remain untouched. Do not remove legacy packages until local-library parity, backup/restore, app-owned provider sign-in/playback, packaged install/upgrade, and rollback pass.
 
 **Next gate:** complete an interactive check for default-browser opening and first-launch library behavior in the installed preview. Refresh the pending Brave Snap after the user closes Brave. Then port local playback/downloads/settings and file dialogs, complete packaged upgrade, migration and rollback checks, and build Windows and Android adapters. Only after cutover acceptance should the old system and npm packages be removed.
 

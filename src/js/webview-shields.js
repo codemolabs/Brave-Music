@@ -658,7 +658,7 @@ try {
       } catch (e) {}
 
       if (webFrameModule && typeof webFrameModule.executeJavaScript === 'function') {
-        webFrameModule.executeJavaScript('(' + runShields.toString() + ')()');
+        webFrameModule.executeJavaScript(`(function(){ const isShieldBypassUrl = ${isShieldBypassUrl.toString()}; (${runShields.toString()})(); })()`);
       } else {
         runShields();
       }

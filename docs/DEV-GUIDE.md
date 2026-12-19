@@ -135,10 +135,10 @@ graph TD
 ### Architectural Components
 
 #### 1. Electron Main Process (`main.js`)
-- Boots CastLabs Electron runtime with verified Widevine CDM support.
-- Configures Chrome User-Agent masquerading and removes `AutomationControlled` flags to prevent bot detection.
-- Manages authenticated webviews (`persist:bravemusic` partition) for YouTube Music and Spotify.
-- Controls window lifecycle, system tray hooks, and external browser authentication modals.
+- Boots the pinned CastLabs Electron runtime and reports the Widevine component state; protected playback must be verified per provider and platform.
+- Derives a Chrome-compatible User-Agent from the embedded Chromium version and desktop OS.
+- Manages authenticated webviews (`persist:bravemusic` partition) for YouTube Music and Spotify, with an app-owned sign-in window sharing that partition.
+- Controls desktop window lifecycle and in-app authentication.
 
 #### 2. Preload and IPC Bridge (`preload.js`)
 - Uses `contextBridge.exposeInMainWorld('electronAPI', ...)` to expose strictly typed, safe methods to the frontend renderer.
@@ -146,7 +146,7 @@ graph TD
 
 #### 3. Backend Services (`backend/`) & Bundled Binaries (`backend/bin/`)
 - **ShieldsController & AdBlockService**: Evaluates network URLs against declarative Brave Shields ad and tracker lists.
-- **YTMDevtoolsAuthService & AuthSyncService (`main.js` + `src/js/auth-preload.js`)**: Implements **Dual-Mode Authentication**—on unconfined installs the Sign-In modal can auto-sync from host Chromium/Firefox memory, while under Ubuntu Snap confinement (or when chosen explicitly / redirected by webviews) Brave Music launches a hardened top-level **Built-In Secure Sign-In Window** sharing `persist:bravemusic` with per-host Firefox identity & stripped `sec-ch-ua*` headers on `accounts.google.*`, automatically completing only on YouTube/Spotify login cookies and refreshing both player webviews (`did-finish-load` + `auth-sync-completed`).
+- **YTMDevtoolsAuthService & AuthSyncService (`main.js`)**: Keeps provider cookies in the app-owned `persist:bravemusic` partition. Spotify sign-in opens an app-owned Chromium window, then syncs the signed-in cookie back to the embedded Spotify player.
 - **DownloadService & Recommendation Engine (`backend/services/DownloadService.js`)**: Uses bundled standalone `yt-dlp`, `node` EJS challenge solver (`ELECTRON_RUN_AS_NODE=1`), and `ffmpeg`/`ffprobe` to resolve Spotify Playlists, Personalized Mixes, Albums, and Artists via **Pathfinder GraphQL + Embed `__NEXT_DATA__`** and candidate-scored `ytsearch5:` matching (`- Topic`/official duration scoring), YouTube Playlists & Mixes (`RD...`) in `1..N` sequence, and personalized **"Recommended For You" / Smart Shuffle** (`get-recommendations`) while keeping `/youtubei/v1/next` intact in `webview-shields.js`.
 - **LibraryService, StreamServer, & MprisService**: Persists `library.json`, guarantees `syncPlaylistSequence` `1..N` ordering, serves local Range audio, and syncs desktop `org.mpris.MediaPlayer2.bravemusic` media controls.
 

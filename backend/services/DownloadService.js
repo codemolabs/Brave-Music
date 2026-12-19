@@ -16,6 +16,21 @@ class DownloadService {
     this.canceledDownloads = new Set();
   }
 
+  normalizeTrackMetadata(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const title = typeof value.title === 'string' ? value.title.trim().slice(0, 300) : '';
+    const artist = typeof value.artist === 'string' ? value.artist.trim().slice(0, 300) : '';
+    const duration = Number(value.duration);
+    if (!title) return null;
+    return {
+      title,
+      artist,
+      duration: Number.isFinite(duration) && duration > 0 && duration <= 86400 ? Math.round(duration) : 0,
+      thumbnail: typeof value.thumbnail === 'string' && value.thumbnail.startsWith('https://')
+        ? value.thumbnail.slice(0, 2048) : ''
+    };
+  }
+
   // Extract Spotify entity type & ID (supports localized /intl-xx/ paths & URIs)
   parseSpotifyUrl(url) {
     if (!url || typeof url !== 'string') return null;
@@ -521,7 +536,7 @@ class DownloadService {
   }
 
   // Resolve Spotify metadata for single tracks / episodes when URL is from open.spotify.com
-  async resolveUrl(inputUrl, isVideo = false) {
+  async resolveUrl(inputUrl, isVideo = false, suppliedMetadata = null) {
     const trimmed = String(inputUrl || '').trim();
     const parsed = this.parseSpotifyUrl(trimmed);
     if (!parsed) {
@@ -530,6 +545,22 @@ class DownloadService {
 
     const { type, id, canonicalUrl } = parsed;
     const suffix = isVideo ? 'official music video' : 'official audio';
+    const suppliedTrack = type === 'track' ? this.normalizeTrackMetadata(suppliedMetadata) : null;
+
+    if (suppliedTrack) {
+      const candidates = await this.resolveBestYouTubeMatches(suppliedTrack, isVideo);
+      const searchFallback = this.buildSpotifyQueries(suppliedTrack, isVideo)[0] ||
+        `ytsearch1:${suppliedTrack.title} ${suffix}`;
+      return {
+        url: candidates[0] || searchFallback,
+        candidates,
+        isSpotify: true,
+        spotifyTitle: suppliedTrack.title,
+        spotifyArtist: suppliedTrack.artist,
+        spotifyDuration: suppliedTrack.duration,
+        thumbnail: suppliedTrack.thumbnail
+      };
+    }
 
     // 1. Try public embed endpoint for complete title, artists, and high-res cover art
     try {
@@ -557,13 +588,15 @@ class DownloadService {
 
         if (title) {
           const trackSeed = { title, artist, duration: durationSec };
-          const bestUrl = await this.resolveBestYouTubeMatch(trackSeed, isVideo);
+          const candidates = await this.resolveBestYouTubeMatches(trackSeed, isVideo);
           const query = artist ? `${title} ${artist} ${suffix}` : `${title} ${suffix}`;
           return {
-            url: bestUrl || `ytsearch1:${query}`,
+            url: candidates[0] || `ytsearch1:${query}`,
+            candidates,
             isSpotify: true,
             spotifyTitle: title,
             spotifyArtist: artist,
+            spotifyDuration: durationSec,
             thumbnail: thumb
           };
         }
@@ -627,8 +660,94 @@ class DownloadService {
     return flags;
   }
 
+  async getProviderFormats(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    const parsed = this.parseSpotifyUrl(url);
+    const youtube = (() => {
+      try {
+        const value = new URL(url);
+        return value.protocol === 'https:' && ['music.youtube.com', 'www.youtube.com', 'youtube.com'].includes(value.hostname)
+          && value.pathname === '/watch' && /^[\w-]{11}$/.test(value.searchParams.get('v') || '');
+      } catch { return false; }
+    })();
+    if ((!parsed || parsed.type !== 'track') && !youtube) return [];
+
+    const resolved = parsed ? await this.resolveUrl(url, false) : { url };
+    const target = resolved?.url;
+    if (!target || typeof target !== 'string') return [];
+
+    return new Promise((resolve) => {
+      const args = [
+        ...this.getRuntimeYtDlpFlags(),
+        '--ignore-config', '--no-update', '--no-warnings', '--no-playlist',
+        '--skip-download', '--dump-single-json', '--socket-timeout', '10',
+        '--retries', '1', target
+      ];
+      const child = spawn(config.paths.ytdlpBin, args, this.getYtDlpSpawnOptions());
+      let output = '';
+      let settled = false;
+      const finish = (formats) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(formats);
+      };
+      const timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+        finish([]);
+      }, 25000);
+      child.stdout.on('data', (chunk) => {
+        output += chunk.toString();
+        if (output.length > 12 * 1024 * 1024) {
+          try { child.kill('SIGKILL'); } catch {}
+          finish([]);
+        }
+      });
+      child.on('close', (code) => {
+        if (settled || code !== 0) return finish([]);
+        try {
+          let info = JSON.parse(output);
+          if (Array.isArray(info.entries)) info = info.entries.find((entry) => entry && Array.isArray(entry.formats)) || info;
+          const candidates = (Array.isArray(info.formats) ? info.formats : [])
+            .filter((format) => {
+              const id = String(format.format_id || '');
+              const codec = String(format.acodec || '');
+              return /^[0-9][a-zA-Z0-9_-]{0,31}$/.test(id)
+                && codec !== '' && codec !== 'none'
+                && format.has_drm !== true
+                && (format.vcodec === 'none' || !format.vcodec);
+            })
+            .map((format) => ({
+              id: String(format.format_id),
+              bitrate: Number(format.abr || format.tbr || 0),
+              codec: String(format.acodec).split('.')[0].toUpperCase(),
+              ext: String(format.ext || '').toUpperCase()
+            }))
+            .filter((format) => Number.isFinite(format.bitrate) && format.bitrate > 0)
+            .sort((a, b) => b.bitrate - a.bitrate);
+          const output = [];
+          const seen = new Set();
+          for (const format of candidates) {
+            const key = Math.round(format.bitrate);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            output.push({
+              id: format.id,
+              label: `${format.codec}${format.ext ? ' ' + format.ext : ''} · ~${key} kbps`
+            });
+            if (output.length === 3) break;
+          }
+          finish(output);
+        } catch {
+          finish([]);
+        }
+      });
+      child.on('error', () => finish([]));
+    });
+  }
+
   // Get format parameters
-  getFormatOptions(format = 'audio-mp3') {
+  getFormatOptions(format = 'audio-mp3', audioBitrate = null) {
     const hasFfmpeg = config.paths.hasFfmpeg;
     const runtimeFlags = this.getRuntimeYtDlpFlags();
     switch (format) {
@@ -677,10 +796,10 @@ class DownloadService {
         return {
           isVideo: false,
           ext: hasFfmpeg ? 'mp3' : 'm4a',
-          bitrate: hasFfmpeg ? '320kbps' : '256kbps',
+          bitrate: hasFfmpeg ? `${audioBitrate || 320}kbps` : '256kbps',
           zotifyCodec: 'mp3',
           ytdlpArgs: hasFfmpeg
-            ? [...runtimeFlags, '-f', 'bestaudio/best', '-x', '--audio-format', 'mp3', '--audio-quality', '0', '--postprocessor-args', 'ExtractAudio+ffmpeg:-b:a 320k']
+            ? [...runtimeFlags, '-f', 'bestaudio/best', '-x', '--audio-format', 'mp3', '--audio-quality', '0', '--postprocessor-args', `ExtractAudio+ffmpeg:-b:a ${audioBitrate || 320}k`]
             : [...runtimeFlags, '-f', 'bestaudio[ext=m4a]/bestaudio/best']
         };
     }
@@ -984,6 +1103,7 @@ class DownloadService {
       let out = '';
       let settled = false;
       const args = [
+        ...this.getRuntimeYtDlpFlags(),
         '--ignore-config',
         '--no-update',
         '--no-warnings',
@@ -996,7 +1116,7 @@ class DownloadService {
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          try { child.kill('SIGKILL'); } catch {}
+          try { child.kill('SIGKILL'); } catch { }
           resolve([]);
         }
       }, timeoutMs);
@@ -1025,35 +1145,36 @@ class DownloadService {
     });
   }
 
-  // Pick the highest-scoring official YouTube stream for a Spotify track
-  async resolveBestYouTubeMatch(track, isVideo = false) {
+  // Rank several downloadable YouTube matches so a temporary failure on the
+  // first result can fall through to another close match.
+  async resolveBestYouTubeMatches(track, isVideo = false) {
     try {
       const rawTitle = String(track?.title || '').trim();
       const rawArtist = String(track?.artist || '').replace(/^Unknown Artist$/i, '').trim();
-      if (!rawTitle) return null;
-      const cleanTitle = rawTitle.replace(/\s*[\(\[](?:feat\.?|ft\.?|with|remaster(?:ed)?|explicit)[^\)\]]*[\)\]]/gi, '').trim() || rawTitle;
-      const primaryArtist = rawArtist.split(/[,;&]/)[0]?.trim() || rawArtist;
-      const suffix = isVideo ? 'official music video' : 'official audio';
-      const query = `ytsearch5:${cleanTitle} ${primaryArtist} ${suffix}`.trim();
-
-      const entries = await this.searchYtCandidates(query, 10000);
-      if (!entries || entries.length === 0) return null;
-
-      let bestEntry = null;
-      let bestScore = -Infinity;
-      for (const entry of entries) {
-        const s = this.scoreSearchCandidate(entry, { title: rawTitle, artist: rawArtist, duration: track?.duration || 0 }, isVideo);
-        if (s > bestScore) {
-          bestScore = s;
-          bestEntry = entry;
-        }
+      if (!rawTitle) return [];
+      const queries = this.buildSpotifyQueries({ title: rawTitle, artist: rawArtist }, isVideo);
+      let entries = [];
+      for (const query of queries.slice(0, 2)) {
+        const searchQuery = query.replace(/^ytsearch1:/, 'ytsearch5:');
+        const results = await this.searchYtCandidates(searchQuery, 10000);
+        entries.push(...results);
       }
+      const ranked = entries
+        .map((entry) => ({ entry, score: this.scoreSearchCandidate(entry, track, isVideo) }))
+        .filter(({ entry, score }) => entry?.id && score > -100)
+        .sort((a, b) => b.score - a.score);
+      const seen = new Set();
+      return ranked
+        .filter(({ entry }) => !seen.has(entry.id) && seen.add(entry.id))
+        .slice(0, 5)
+        .map(({ entry }) => `https://www.youtube.com/watch?v=${entry.id}`);
+    } catch (e) { }
+    return [];
+  }
 
-      if (bestEntry && bestEntry.id && bestScore > -100) {
-        return `https://www.youtube.com/watch?v=${bestEntry.id}`;
-      }
-    } catch (e) {}
-    return null;
+  async resolveBestYouTubeMatch(track, isVideo = false) {
+    const candidates = await this.resolveBestYouTubeMatches(track, isVideo);
+    return candidates[0] || null;
   }
 
   // Personalized Recommendation Engine seeded from user's downloaded library + artists
@@ -1552,7 +1673,7 @@ class DownloadService {
   }
 
   // Start download via auto-selected engine (Spotify Pathfinder/Embed / Zotify / yt-dlp)
-  async startDownload({ url: rawUrl, isPlaylist, playlistName, format = 'audio-mp3', onProgress }) {
+  async startDownload({ url: rawUrl, isPlaylist, playlistName, format = 'audio-mp3', audioBitrate, sourceFormatId, trackMetadata, onProgress }) {
     // Storage space pre-check
     const diskCheck = this.checkDiskSpace();
     if (!diskCheck.sufficient) {
@@ -1563,7 +1684,10 @@ class DownloadService {
     }
 
     const downloadId = Date.now().toString();
-    const formatOpts = this.getFormatOptions(format);
+    const safeBitrate = [128, 192, 256, 320].includes(Number(audioBitrate)) ? Number(audioBitrate) : null;
+    const safeSourceFormatId = typeof sourceFormatId === 'string' && /^[0-9][a-zA-Z0-9_-]{0,31}$/.test(sourceFormatId)
+      ? sourceFormatId : null;
+    const formatOpts = this.getFormatOptions(format, safeBitrate);
     const url = await this.expandShortUrl(rawUrl);
 
     // 1. Direct High-Resolution Spotify Playlist / Mix / Album / Artist handler
@@ -1627,30 +1751,21 @@ class DownloadService {
       }
     }
 
-    // 3. If single Spotify track and Zotify credentials exist, try Zotify first
-    if (isSpotify && !formatOpts.isVideo && this.hasZotifyCredentials()) {
-      if (typeof onProgress === 'function') {
-        onProgress({ downloadId, percent: 10, speed: 'Zotify', size: 'Audio', eta: 'Authenticating…' });
-      }
+    // Resolve Spotify tracks from the provider's current metadata, then rank
+    // several public audio matches. YouTube Music downloads use the playing
+    // track URL directly and yt-dlp selects its best available audio stream.
+    const suppliedTrack = this.normalizeTrackMetadata(trackMetadata);
+    const resolved = await this.resolveUrl(url, formatOpts.isVideo, isSpotify ? suppliedTrack : null);
 
-      const zotifyResult = await this.downloadViaZotify({
-        url,
-        downloadId,
-        formatOptions: formatOpts,
-        onProgress
-      });
-
-      if (zotifyResult.success) {
-        return zotifyResult;
-      }
-      console.log('[DownloadService] Zotify fallback triggered, continuing with yt-dlp engine…');
+    const downloadFormatArgs = [...formatOpts.ytdlpArgs];
+    if (safeSourceFormatId && !effectiveIsPlaylist && !formatOpts.isVideo) {
+      const selectorIndex = downloadFormatArgs.indexOf('-f');
+      if (selectorIndex >= 0) downloadFormatArgs.splice(selectorIndex, 2);
+      downloadFormatArgs.unshift('-f', safeSourceFormatId);
     }
 
-    // 4. Main Fallback Engine (yt-dlp) with Spotify embed resolution & Clean Metadata
-    const resolved = await this.resolveUrl(url, formatOpts.isVideo);
-
     const baseArgs = [
-      ...formatOpts.ytdlpArgs,
+      ...downloadFormatArgs,
       '--progress',
       '--newline',
       '--no-warnings',
@@ -1669,7 +1784,15 @@ class DownloadService {
       baseArgs.push('-o', path.join(config.paths.downloadsDir, '%(title).100B [%(id)s].%(ext)s'));
     }
 
-    baseArgs.push(resolved.url);
+    const spotifyCandidates = isSpotify && !effectiveIsPlaylist && !formatOpts.isVideo
+      ? (Array.isArray(resolved.candidates) && resolved.candidates.length > 0 ? resolved.candidates : [resolved.url])
+      : [resolved.url];
+    if (isSpotify && !effectiveIsPlaylist && spotifyCandidates.length > 1) {
+      // Ignore a failed or unavailable result and continue down the ranked
+      // list. max-downloads counts successful items, so only one track is saved.
+      baseArgs.push('--ignore-errors', '--no-abort-on-error', '--max-downloads', '1');
+    }
+    baseArgs.push(...spotifyCandidates);
 
     return new Promise((resolve) => {
       let isSettled = false;
@@ -1827,7 +1950,7 @@ class DownloadService {
             const rawArtist = resolved.spotifyArtist || parts[3] || '';
             const rawCreator = parts[4] || '';
             const rawUploader = parts[5] || '';
-            const duration = parseInt(parts[6] || parts[4] || '0', 10);
+            const duration = Number(resolved.spotifyDuration) || parseInt(parts[6] || parts[4] || '0', 10);
             const thumbnail = resolved.thumbnail || parts[7] || parts[5] || '';
             const extractedPlaylist = (effectiveIsPlaylist && parts[8] && parts[8] !== 'NA' && parts[8].trim()) ? parts[8].trim() : null;
 
