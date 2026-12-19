@@ -1,6 +1,9 @@
 name: Publish Brave Music Snap
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
