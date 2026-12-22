@@ -1,4 +1,4 @@
-name: Publish Brave Music Snap
+name: Release Brave Music
 
 on:
   push:
@@ -7,16 +7,21 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  publish-snap:
-    name: Build and publish the Electron Snap
+  release:
+    name: Build & Publish Linux Packages (Snap & Debian)
     runs-on: ubuntu-24.04
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Install system packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev snapd python3-pil
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -25,21 +30,32 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          test -x node_modules/electron/dist/electron || node node_modules/electron/install.js
 
-      - name: Build and validate Snap package
-        run: bash Install/Linux/build-snap.sh
+      - name: Run tests
+        run: npm test
 
-      - name: Create checksum
-        run: sha256sum Install/Linux/brave-music_*_amd64.snap > Install/Linux/SHA256SUMS.txt
+      - name: Build Debian and Snap packages
+        run: |
+          bash Install/Linux/build-deb.sh
+          bash Install/Linux/build-snap.sh
 
-      - name: Keep the built package for review
+      - name: Create checksums
+        run: |
+          (cd Install/Linux && sha256sum brave-music_*_amd64.deb brave-music_*_amd64.snap) > SHA256SUMS.txt
+          cp SHA256SUMS.txt Install/Linux/SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload built packages as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: brave-music-snap-${{ github.sha }}
+          name: brave-music-linux-${{ github.sha }}
           path: |
+            Install/Linux/brave-music_*_amd64.deb
             Install/Linux/brave-music_*_amd64.snap
-            Install/Linux/SHA256SUMS.txt
+            SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -51,7 +67,7 @@ jobs:
             echo "HAS_STORE_CREDS=true" >> "$GITHUB_ENV"
           else
             echo "HAS_STORE_CREDS=false" >> "$GITHUB_ENV"
-            echo "SNAPCRAFT_STORE_CREDENTIALS is not configured; artifact uploaded for manual or local snapcraft upload."
+            echo "SNAPCRAFT_STORE_CREDENTIALS is not configured; skipping CI Snap Store push."
           fi
 
       - name: Publish to the Snap Store stable channel
@@ -62,3 +78,33 @@ jobs:
         with:
           snap: Install/Linux/brave-music_*_amd64.snap
           release: stable
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Brave Music ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          make_latest: true
+          files: |
+            Install/Linux/brave-music_*_amd64.deb
+            Install/Linux/brave-music_*_amd64.snap
+            SHA256SUMS.txt
+          body: |
+            ## Brave Music ${{ github.ref_name }}
+
+            Official Linux (`amd64`) release built with CastLabs Electron (`45.5.0+wvcus` + Widevine CDM) and Rust core library (`crates/brave-music-core`).
+
+            ### Installation
+            - **Debian / Ubuntu (`.deb`)**:
+              ```bash
+              sudo apt install ./brave-music_*_amd64.deb
+              ```
+            - **Ubuntu Snap Store**:
+              ```bash
+              sudo snap install brave-music
+              ```
+            - **Standalone Snap (`.snap`)**:
+              ```bash
+              sudo snap install --dangerous ./brave-music_*_amd64.snap
+              ```

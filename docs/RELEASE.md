@@ -17,9 +17,9 @@ This document tracks official version releases, changelogs, binary checksums, an
   - Restored `src/assets/cosl-logo.png` cleanly inside `.about-cosl-logo-wrap` alongside simple light popup styling, version readout (`Version v1.0.35-r`), `Email Us`, `Update`, and `Report` buttons.
 - **Official Linux Packages & Checksums (SHA-256)**:
   - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.35-r_amd64.deb`
-    - SHA-256: `f85e268866333218189a3e370fd76cdb1d98b192b7045dabf5b0d3bdd67f946d`
+    - SHA-256: `6a8bba0f91bedef13a24523080f06cfd25986f9a1b6ae54ff964ec643e139e04`
   - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.35-r_amd64.snap`
-    - SHA-256: `65ec9701a2b4ac4933fea9461a2d338061047d5c247a0cf371d5e6b8f764b1cd`
+    - SHA-256: `b78a50705ef3f8bceff1191c21b3086609afd399fdb55a72e70c9c3847524fcb`
 
 ---
 
