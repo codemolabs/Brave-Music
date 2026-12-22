@@ -36,8 +36,11 @@ class MprisService {
 
     try {
       const Player = require('mpris-service');
+      const busServiceName = process.env.SNAP
+        ? (process.env.SNAP_INSTANCE_NAME || process.env.SNAP_NAME || 'brave-music')
+        : 'bravemusic';
       this.player = Player({
-        name: 'bravemusic',
+        name: busServiceName,
         identity: 'Brave Music',
         desktopEntry: 'brave-music',
         supportedUriSchemes: ['file', 'http', 'https'],
@@ -124,7 +127,7 @@ class MprisService {
       };
 
       this.isInitialized = true;
-      console.log('[MprisService] Linux MPRIS2 media controller initialized successfully (org.mpris.MediaPlayer2.bravemusic)');
+      console.log(`[MprisService] Linux MPRIS2 media controller initialized successfully (org.mpris.MediaPlayer2.${busServiceName})`);
     } catch (err) {
       console.warn('[MprisService] Notice during MPRIS initialization:', err.message);
     }

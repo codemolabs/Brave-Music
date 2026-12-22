@@ -2,6 +2,20 @@
 
 This document tracks official version releases, changelogs, binary checksums, and update schedules for Brave Music under Codemo Open Source Labs (Codemo OSL).
 
+### Release v1.0.36-r (Ubuntu Snap Install Hook & Strict Confinement Runtime Fix)
+
+- **Release Tag**: `v1.0.36-r`
+- **Ubuntu Snap Package Fixes (`Install/Linux/build-snap.sh`, `snap/brave-music-snap`, `MprisService.js`)**:
+  - Bundled `meta/hooks/configure` (from `snap/hooks/configure`) into the staged Snap tree so `sudo snap install brave-music` completes the `hooks-configure-fonts` chain cleanly without `No such file or directory`.
+  - Cleared inherited `ELECTRON_RUN_AS_NODE`, passed `--no-zygote` alongside `--no-sandbox --disable-dev-shm-usage`, mapped `/usr/lib/x86_64-linux-gnu/libproxy` (`libpxbackend-1.0.so`) from `gnome-46-2404`, and registered `org.mpris.MediaPlayer2.brave-music` inside Snap confinement so AppArmor permits MPRIS2 bus ownership.
+- **Official Linux Packages & Checksums (SHA-256)**:
+  - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.36-r_amd64.deb`
+    - SHA-256: `a2869c79fe80fcd5a4a620a63aa1fff6f19f0e58a95ce218f59b74ae3ce2e03b`
+  - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.36-r_amd64.snap`
+    - SHA-256: `8489a532221679355713ab11f0b4f6c5e1f44f3f55e4db573466817ffcc729ba`
+
+---
+
 ### Release v1.0.35-r (Widevine Spotify Player, Chrome CDP Sign-In, Floating Downloads & Responsive UX)
 
 - **Release Tag**: `v1.0.35-r`

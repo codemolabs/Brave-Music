@@ -20,7 +20,7 @@ cp "$ROOT_DIR/crates/brave-music-core/target/release/brave-music-engine" "$ROOT_
 chmod 755 "$ROOT_DIR/backend/bin/brave-music-engine"
 
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR/meta/gui" "$STAGE_DIR/bin" "$STAGE_DIR/snap/command-chain" "$APP_DIR"
+mkdir -p "$STAGE_DIR/meta/gui" "$STAGE_DIR/meta/hooks" "$STAGE_DIR/bin" "$STAGE_DIR/snap/command-chain" "$APP_DIR"
 
 cp "$ROOT_DIR/main.js" "$ROOT_DIR/preload.js" "$ROOT_DIR/package.json" "$ROOT_DIR/LICENSE" "$APP_DIR/"
 cp -a "$ROOT_DIR/src" "$ROOT_DIR/backend" "$ROOT_DIR/node_modules" "$APP_DIR/"
@@ -43,6 +43,9 @@ cp "$ROOT_DIR/snap/command-chain/gpu-2404-wrapper" \
   "$ROOT_DIR/snap/command-chain/run" \
   "$STAGE_DIR/snap/command-chain/"
 chmod 755 "$STAGE_DIR/snap/command-chain/"*
+
+cp "$ROOT_DIR/snap/hooks/configure" "$STAGE_DIR/meta/hooks/configure"
+chmod 755 "$STAGE_DIR/meta/hooks/configure"
 
 cat > "$STAGE_DIR/meta/snap.yaml" <<SNAP
 name: brave-music
@@ -67,6 +70,15 @@ environment:
   GIO_USE_PROXY_RESOLVER: dummy
   GIO_USE_NETWORK_MONITOR: netlink
   NO_AT_BRIDGE: '1'
+layout:
+  /usr/share/libdrm:
+    bind: \$SNAP/gpu-2404/libdrm
+  /usr/share/drirc.d:
+    symlink: \$SNAP/gpu-2404/drirc.d
+  /usr/share/X11/XErrorDB:
+    symlink: \$SNAP/gpu-2404/XErrorDB
+  /usr/lib/x86_64-linux-gnu/libproxy:
+    bind: \$SNAP/gnome-platform/usr/lib/x86_64-linux-gnu/libproxy
 slots:
   mpris:
     interface: mpris

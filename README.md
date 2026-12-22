@@ -71,7 +71,7 @@ Download from GitHub Releases or build from source:
 npm install
 npm test
 npm run build:deb
-sudo apt install ./Install/Linux/brave-music_1.0.35-r_amd64.deb
+sudo apt install ./Install/Linux/brave-music_1.0.36-r_amd64.deb
 ```
 
 ### Linux (Ubuntu Snap Store & `.snap`)
@@ -81,8 +81,8 @@ sudo apt install ./Install/Linux/brave-music_1.0.35-r_amd64.deb
 sudo snap install brave-music
 
 # Or build/install the standalone Snap package from GitHub Releases
-wget https://github.com/codemolabs/Brave-Music/releases/latest/download/brave-music_1.0.35-r_amd64.snap
-sudo snap install --dangerous ./brave-music_1.0.35-r_amd64.snap
+wget https://github.com/codemolabs/Brave-Music/releases/latest/download/brave-music_1.0.36-r_amd64.snap
+sudo snap install --dangerous ./brave-music_1.0.36-r_amd64.snap
 brave-music
 ```
 

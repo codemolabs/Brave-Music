@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.36-r] - 2026-12-22
+
+### Fixed
+- **Ubuntu Snap Install & Runtime Fixes (`Install/Linux/build-snap.sh`, `snap/brave-music-snap`, `MprisService.js`)**:
+  - Bundled executable `meta/hooks/configure` (from `snap/hooks/configure`) inside `.snap` packages so `snap install brave-music` completes the `hooks-configure-fonts` chain cleanly without `No such file or directory`.
+  - Cleared inherited `ELECTRON_RUN_AS_NODE` and passed `--no-zygote` alongside `--no-sandbox --disable-dev-shm-usage` inside `snap/brave-music-snap` so Chromium launches reliably under `core24` strict confinement.
+  - Added `/usr/lib/x86_64-linux-gnu/libproxy` Snap layout + `LD_LIBRARY_PATH` mapping (`libpxbackend-1.0.so`) and scoped Snap MPRIS2 registration to `org.mpris.MediaPlayer2.brave-music`.
+
+---
+
 ## [1.0.35-r] - 2026-12-22
 
 ### Added

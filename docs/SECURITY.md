@@ -8,7 +8,7 @@ Codemo Open Source Labs (Codemo OSL) takes the security and privacy of Brave Mus
 
 | Version | Supported | Status |
 | :--- | :--- | :--- |
-| `1.0.x` | Yes | Active Release (`1.0.35-r`) |
+| `1.0.x` | Yes | Active Release (`1.0.36-r`) |
 | `< 1.0` | No | Unsupported Development Builds |
 
 ---

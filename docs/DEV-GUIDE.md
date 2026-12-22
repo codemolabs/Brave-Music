@@ -1,6 +1,6 @@
 # Developer Guide: Brave Music Architecture and Setup
 
-This guide describes the local development environment, verified runtime architecture, Rust core library, and Linux package build pipeline for Brave Music (`1.0.35-r`).
+This guide describes the local development environment, verified runtime architecture, Rust core library, and Linux package build pipeline for Brave Music (`1.0.36-r`).
 
 ---
 
@@ -114,13 +114,13 @@ npm run build:rust
 ```bash
 npm run build:deb
 ```
-Builds and tests `crates/brave-music-core`, bundles CastLabs Electron (`electron/brave-music`), `src/`, `backend/`, AppArmor profile setup in `DEBIAN/postinst`, desktop entry, and hicolor icons into `Install/Linux/brave-music_1.0.35-r_amd64.deb`.
+Builds and tests `crates/brave-music-core`, bundles CastLabs Electron (`electron/brave-music`), `src/`, `backend/`, AppArmor profile setup in `DEBIAN/postinst`, desktop entry, and hicolor icons into `Install/Linux/brave-music_1.0.36-r_amd64.deb`.
 
 ### Ubuntu Snap Package (`.snap`)
 ```bash
 npm run build:snap
 ```
-Tests and builds `crates/brave-music-core`, stages CastLabs Electron + `snap/brave-music-snap` + `snap/command-chain/`, validates with `snap pack --check-skeleton`, and packs `Install/Linux/brave-music_1.0.35-r_amd64.snap`.
+Tests and builds `crates/brave-music-core`, stages CastLabs Electron + `snap/brave-music-snap` + `snap/command-chain/` + `snap/hooks/configure` -> `meta/hooks/configure`, validates with `snap pack --check-skeleton`, and packs `Install/Linux/brave-music_1.0.36-r_amd64.snap`.
 
 ### Build Both Linux Packages
 ```bash
@@ -131,4 +131,4 @@ npm run build:all
 
 ## 6. Experimental Cross-Platform Prototype (`tauri-preview/`)
 
-The repository still retains an experimental Tauri v2 + WebKitGTK prototype under `tauri-preview/` for future multi-OS exploration. All official `1.0.35-r` desktop packages (`.deb`, `.snap`, and `@codemolabs/brave-music`) run on the primary CastLabs Electron + Rust `brave-music-engine` stack described above.
+The repository still retains an experimental Tauri v2 + WebKitGTK prototype under `tauri-preview/` for future multi-OS exploration. All official `1.0.36-r` desktop packages (`.deb`, `.snap`, and `@codemolabs/brave-music`) run on the primary CastLabs Electron + Rust `brave-music-engine` stack described above.
