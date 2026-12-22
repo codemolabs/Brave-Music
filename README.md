@@ -5,7 +5,7 @@
 # Brave Music
 
 **Your Music. Your Privacy. Your Control.**
-An open-source desktop music streaming and offline audio engine combining YouTube Music, Spotify Web, and local playback into a unified, privacy-focused experience.
+An open-source Linux desktop music streaming and offline audio player combining YouTube Music, the Spotify Web Player, and a local offline library in one unified desktop shell.
 
 <p align="center">
   <a href="docs/INSTALL.md"><img src="src/assets/buttons/install-app.svg" alt="Install" height="40"/></a>
@@ -32,37 +32,61 @@ An open-source desktop music streaming and offline audio engine combining YouTub
 
 ## Overview
 
-Brave Music embeds the original Spotify and YouTube Music web players in an app-owned Chromium window, with a floating download control and an offline library. Linux is the current packaged target. Windows and Android are planned and are not supported release targets yet.
+Brave Music embeds the official Spotify Web Player and YouTube Music inside a CastLabs Chromium (`Electron 45.5.0+wvcus` + Widevine CDM) desktop window paired with a compiled Rust library engine (`crates/brave-music-core`), Brave Shields ad blocking, a movable Floating Download control, and an offline music library. Linux (`amd64`) is the current packaged target; Windows and Android remain planned roadmap targets.
 
-- **Unified Streaming**: YouTube Music and Spotify Web run inside the app. Protected playback depends on provider support for the specific operating system and embedded runtime.
-- **In-App Authentication**: Spotify sign-in opens in a separate Brave Music window and shares its private browser session with the Spotify player.
-- **Floating Download Control**: A movable button appears while Spotify or YouTube Music is playing. It can download the current track or its playlist, mix, or album with available source qualities and MP3, M4A, or FLAC output.
-- **Offline Music Library**: Manage downloaded tracks and playlists, play local audio, and use Linux MPRIS media controls.
-- **Zero Telemetry**: Completely self-contained and on-device. No telemetry, no activity tracking, and no forced accounts.
+- **Unified Streaming**: Runs YouTube Music (audio & video playback) and the Spotify Web Player with Widevine CDM support inside isolated `persist:bravemusic` webviews, plus browser permission controls and Zoom/Audio/Video preferences.
+- **Reliable Chrome CDP & In-App Sign-In**: Google / YouTube Music sign-in uses an external Chromium/Chrome DevTools Protocol (`YTMDevtoolsAuthService`) session flow that syncs authenticated cookies back into `persist:bravemusic` cleanly, alongside an app-owned Spotify sign-in window sharing the same partition.
+- **Floating Download Control & Multi-Download Queue**: A draggable circular Download button follows active Spotify or YouTube Music playback, tracks multi-download queues with live progress both inside its compact popup and inside the **Downloads** tab (`1`, `2`, `3` activity badge), supports track/playlist/mix/album downloads in MP3, FLAC, M4A, or MP4, and supports quiet cancellation.
+- **Offline Library & Selection Safety**: Atomic Rust library reconciliation (`brave-music-engine`) and folder watching (`LibraryService`) auto-sync disk changes, while deletion requires explicit multi-select (`Select`) rather than accidental single-click trash icons.
+- **Standardized Window Controls**: Opens cleanly at `1280x800` (clamped down to a responsive `760x560` minimum) with perimeter resize handles and an Ubuntu/Linux desktop window menu (`Window Size` presets, maximize, fullscreen).
+- **Zero Telemetry**: 100% local execution and storage; no telemetry, analytics, or external tracking.
 
 ## Application Showcase
 
 <div align="center">
 
 <img src="testimonials/yt-music.png" alt="YouTube Music Streaming Interface" width="90%"/>
-<p><sub>Integrated music discovery and streaming via YouTube Music</sub></p>
+<p><sub>Integrated music and video streaming via YouTube Music</sub></p>
 
 <img src="testimonials/spotify.png" alt="Spotify Web Player Interface" width="90%"/>
-<p><sub>Spotify Web Player inside the app</sub></p>
+<p><sub>Spotify Original Web Player with Widevine DRM playback</sub></p>
 
 <img src="testimonials/downloads.png" alt="Offline Music Downloads and Local Library" width="90%"/>
-<p><sub>Native C++ offline music management and download engine</sub></p>
+<p><sub>Compiled Rust core library engine and multi-download offline manager</sub></p>
 
 <img src="testimonials/Ads-Blocker.gif" alt="Brave Shields Ad Protection" width="280"/>
-<p><sub>Automated Brave Shields blocking tracking scripts and web advertisements</sub></p>
+<p><sub>Brave Shields network filtering and DOM ad suppression</sub></p>
 
 </div>
 
 ## Quick Installation
 
-For full installation guides, source builds, and verification checksums, see **[docs/INSTALL.md](docs/INSTALL.md)**.
+For complete installation instructions, source build commands, and SHA-256 verification checksums, see **[docs/INSTALL.md](docs/INSTALL.md)**.
 
-### Linux (npm / npx)
+### Linux (Debian / Ubuntu `.deb` — Recommended)
+
+Download from GitHub Releases or build from source:
+
+```bash
+npm install
+npm test
+npm run build:deb
+sudo apt install ./Install/Linux/brave-music_1.0.35-r_amd64.deb
+```
+
+### Linux (Ubuntu Snap Store & `.snap`)
+
+```bash
+# Install directly from the Ubuntu Snap Store
+sudo snap install brave-music
+
+# Or build/install the standalone Snap package from GitHub Releases
+wget https://github.com/codemolabs/Brave-Music/releases/latest/download/brave-music_1.0.35-r_amd64.snap
+sudo snap install --dangerous ./brave-music_1.0.35-r_amd64.snap
+brave-music
+```
+
+### Linux (npm / npx via GitHub Packages)
 
 ```bash
 # 1. Route @codemolabs scope to GitHub Packages
@@ -76,61 +100,40 @@ npx @codemolabs/brave-music
 # or: npm install -g @codemolabs/brave-music
 ```
 
-### Linux (Debian / Ubuntu `.deb` — Recommended)
-
-Build and install the standalone app with its own Chromium player:
-
-```bash
-npm install
-npm run build:deb
-sudo apt install ./Install/Linux/brave-music_1.0.23-r_amd64.deb
-```
-
-### Linux (Ubuntu Snap — Existing Package)
-
-```bash
-# Install directly from the Ubuntu Snap Store
-sudo snap install brave-music
-
-# Or install the standalone Snap package from GitHub Releases
-wget https://github.com/codemolabs/Brave-Music/releases/latest/download/brave-music_1.0.19-r_amd64.snap
-sudo snap install --dangerous ./brave-music_1.0.19-r_amd64.snap
-brave-music
-```
-
 ### Local Development
 
 ```bash
 npm install
+npm test
 npm start
 ```
 
-### Windows and Android roadmap
+### Windows and Android Roadmap
 
-Windows desktop is planned to use the same pinned CastLabs Electron runtime as Linux, with Windows downloader binaries and system media controls added before release. Android is planned as a separate Tauri application using Android System WebView and Android-native media and storage dependencies. Android will not install Electron or reuse Linux binaries. Neither target has a released installer or APK yet.
+Windows desktop is planned to share the pinned CastLabs Electron runtime with Windows downloader binaries and media controls added before release. Android is planned as a separate Tauri target using Android System WebView and Android-native media/storage adapters. Neither target has a released installer or APK yet.
 
 ## Technical Architecture
 
 | Layer | Component | Implementation |
 | :--- | :--- | :--- |
-| **Desktop Shell** | CastLabs Chromium Electron | Embedded Spotify and YouTube Music players; protected playback is runtime/provider dependent |
-| **Audio & Streaming** | Built-in HTTP Range Server & Musikcube | Multi-threaded local streaming engine with instant 206 Partial Content seeking |
-| **Downloader & Tagging** | Self-Contained `backend/bin/` Engine | Bundled `yt-dlp`, `node` EJS solver, `ffmpeg`/`ffprobe`, Spotify Pathfinder + YouTube sequential playlist extraction, 320kbps MP3 ID3v2 tagging |
-| **Privacy & Shields** | Throttled Brave Shields Engine | Declarative network filtering and debounced DOM ad suppression |
-| **System Integration** | Linux MPRIS2 | Linux media controls; Windows SMTC and Android MediaSession remain planned |
+| **Desktop Shell** | CastLabs Electron (`45.5.0+wvcus`) | Chromium + Widevine CDM webviews, `window.braveApi` IPC bridge (`preload.js`), standardized window clamping (`1280x800` default / `760x560` min) |
+| **Rust Core Engine** | `crates/brave-music-core` (`brave-music-engine`) | Pure Rust library index, disk reconciliation, atomic JSON persistence (`save_atomic`), and 18 Cargo tests |
+| **Media & Downloads** | `backend/services/DownloadService.js` + `backend/bin/` | Bundled `yt-dlp`, `qjs` (QuickJS), `node` EJS wrapper, `ffmpeg`/`ffprobe` (`320kbps` MP3/FLAC/M4A/MP4 + ID3v2 tags), Spotify Pathfinder + YouTube sequential playlists/mixes |
+| **Auth & Privacy** | `YTMDevtoolsAuthService.js` + `BraveShieldsRules.js` | External Chrome CDP sign-in sync (`persist:bravemusic`), declarative network filtering, and throttled `scheduleScan()` cosmetic suppression |
+| **Streaming & OS** | `StreamServer.js` + `MprisService.js` | Local HTTP `Range` audio streaming server (`206 Partial Content`) and Linux `org.mpris.MediaPlayer2.bravemusic` MPRIS2 D-Bus controls |
 
 ## Documentation
 
 | Document | Purpose |
 | :--- | :--- |
-| [**docs/INSTALL.md**](docs/INSTALL.md) | Complete installation instructions across Linux distributions and npm |
-| [**docs/DEV-GUIDE.md**](docs/DEV-GUIDE.md) | Local development setup, component architecture, and build pipeline |
-| [**docs/DESIGN-GUIDE.md**](docs/DESIGN-GUIDE.md) | UI design tokens, dark themes, and layout guidelines |
-| [**docs/CONTRIBUTION.md**](docs/CONTRIBUTION.md) | Pull request guidelines, branch conventions, and testing standards |
-| [**docs/RELEASE.md**](docs/RELEASE.md) | Version changelogs, binary SHA-256 hashes, and roadmap |
-| [**docs/SECURITY.md**](docs/SECURITY.md) | Security policy and coordinated vulnerability reporting |
+| [**docs/INSTALL.md**](docs/INSTALL.md) | Complete installation instructions across `.deb`, `.snap`, npm, and source builds |
+| [**docs/DEV-GUIDE.md**](docs/DEV-GUIDE.md) | Local setup, Electron + Rust architecture, IPC map, and package build pipeline |
+| [**docs/DESIGN-GUIDE.md**](docs/DESIGN-GUIDE.md) | UI design tokens, responsive layout bounds, Download Float, and modal specs |
+| [**docs/CONTRIBUTION.md**](docs/CONTRIBUTION.md) | Pull request workflow, branch conventions, and testing standards |
+| [**docs/RELEASE.md**](docs/RELEASE.md) | Release changelogs, binary SHA-256 checksums, and platform roadmap |
+| [**docs/SECURITY.md**](docs/SECURITY.md) | Security policy, sandboxing, session isolation, and vulnerability disclosure |
 | [**docs/RULES.md**](docs/RULES.md) | Project governance and intellectual property terms |
-| [**docs/CREDITS.md**](docs/CREDITS.md) | Upstream acknowledgments and open-source licenses |
+| [**docs/CREDITS.md**](docs/CREDITS.md) | Upstream technologies and open-source licenses |
 
 ## Community & Governance
 

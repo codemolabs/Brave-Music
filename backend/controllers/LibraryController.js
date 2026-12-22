@@ -9,10 +9,22 @@ const streamServer = require('../services/StreamServer');
 
 class LibraryController {
   getLibrary() {
+    libraryService.resyncDisk();
     const data = libraryService.getLibrary();
     return {
       ...data,
       mediaServerPort: streamServer.getPort()
+    };
+  }
+
+  getDownloadsInfo() {
+    libraryService.resyncDisk();
+    const data = libraryService.getLibrary();
+    return {
+      downloadsDir: data.downloadsDir,
+      trackCount: (data.tracks || []).length,
+      playlistCount: Object.keys(data.playlists || {}).length,
+      totalSizeBytes: Number(data?.stats?.totalSizeBytes || 0)
     };
   }
 

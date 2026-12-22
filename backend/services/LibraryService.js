@@ -1,12 +1,68 @@
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const config = require('../config/appConfig');
 
 class LibraryService {
   constructor() {
     this.dbFile = config.paths.dbFile;
+    this.changeListeners = new Set();
+    this.folderWatcher = null;
+    this.watchDebounceTimer = null;
     this.db = this.loadDatabase();
     this.resyncDisk();
+    this.startFolderWatcher();
+  }
+
+  onChange(listener) {
+    if (typeof listener === 'function') {
+      this.changeListeners.add(listener);
+    }
+    return () => this.changeListeners.delete(listener);
+  }
+
+  notifyChange() {
+    const snapshot = this.getLibrary();
+    for (const listener of this.changeListeners) {
+      try {
+        listener(snapshot);
+      } catch (e) {
+        console.warn('[LibraryService] Change listener notice:', e.message);
+      }
+    }
+  }
+
+  startFolderWatcher() {
+    this.stopFolderWatcher();
+    try {
+      fs.mkdirSync(this.downloadsDir, { recursive: true });
+      this.folderWatcher = fs.watch(this.downloadsDir, () => {
+        if (this.watchDebounceTimer) clearTimeout(this.watchDebounceTimer);
+        this.watchDebounceTimer = setTimeout(() => {
+          this.watchDebounceTimer = null;
+          const changed = this.resyncDisk();
+          if (changed) {
+            this.notifyChange();
+          }
+        }, 350);
+      });
+      if (this.folderWatcher && typeof this.folderWatcher.unref === 'function') {
+        this.folderWatcher.unref();
+      }
+    } catch (e) {
+      console.warn('[LibraryService] Folder watcher unavailable:', e.message);
+    }
+  }
+
+  stopFolderWatcher() {
+    if (this.watchDebounceTimer) {
+      clearTimeout(this.watchDebounceTimer);
+      this.watchDebounceTimer = null;
+    }
+    if (this.folderWatcher) {
+      try { this.folderWatcher.close(); } catch (_) {}
+      this.folderWatcher = null;
+    }
   }
 
   get downloadsDir() {
@@ -472,6 +528,8 @@ class LibraryService {
     try {
       config.paths.downloadsDir = newFolder;
       this.resyncDisk();
+      this.startFolderWatcher();
+      this.notifyChange();
       return { success: true, downloadsDir: this.downloadsDir };
     } catch (e) {
       return { success: false, error: e.message };
@@ -479,11 +537,31 @@ class LibraryService {
   }
 
 
-  // Scan downloads folder to reconcile with actual disk contents
+  // Scan downloads folder via compiled Rust core binary to reconcile with actual disk contents
   resyncDisk() {
     try {
-      if (!fs.existsSync(this.downloadsDir)) return;
+      if (!fs.existsSync(this.downloadsDir)) return false;
+
+      const rustBin = config.paths.rustEngineBin;
+      if (rustBin) {
+        try {
+          const out = execFileSync(rustBin, ['reconcile', this.dbFile, this.downloadsDir], {
+            encoding: 'utf-8',
+            timeout: 8000,
+            windowsHide: true
+          });
+          const parsed = JSON.parse(String(out || '{}').trim() || '{}');
+          if (parsed && parsed.success) {
+            this.db = this.loadDatabase();
+            return Boolean(parsed.changed);
+          }
+        } catch (rustErr) {
+          console.warn('[LibraryService] Rust engine reconcile fallback:', rustErr.message);
+        }
+      }
+
       const files = fs.readdirSync(this.downloadsDir);
+      const beforeSig = JSON.stringify(this.db.tracks.map(t => `${t.id}:${t.filename}:${t.sizeBytes || 0}`));
 
       // Verify existing tracks exist on disk
       const existingTrackFilenames = new Set();
@@ -498,8 +576,9 @@ class LibraryService {
       // Index untracked media files found on disk
       for (const file of files) {
         if (existingTrackFilenames.has(file)) continue;
+        if (/^\./.test(file) || /\.(part|ytdl|tmp|temp)$/i.test(file) || /\.tagged\./i.test(file)) continue;
         const ext = path.extname(file).toLowerCase();
-        if (['.m4a', '.mp3', '.opus', '.webm', '.flac', '.ogg', '.mp4', '.m4v', '.mkv'].includes(ext)) {
+        if (['.m4a', '.mp3', '.opus', '.webm', '.flac', '.ogg', '.wav', '.aac', '.mp4', '.m4v', '.mkv'].includes(ext)) {
           const baseName = path.basename(file, ext);
           const fullPath = path.join(this.downloadsDir, file);
           const stat = fs.statSync(fullPath);
@@ -511,8 +590,8 @@ class LibraryService {
             id: `local_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
             originalId: baseName,
             title: cleanTitle,
-            artist: 'Offline Audio',
-            album: 'Local Storage',
+            artist: 'Local File',
+            album: 'Local Files',
             duration: 0,
             thumbnail: '',
             filename: file,
@@ -533,9 +612,23 @@ class LibraryService {
         return true;
       });
 
-      this.saveDatabase();
+      // Purge deleted track IDs from playlists too
+      const validIds = new Set(this.db.tracks.map(t => t.id));
+      for (const pName of Object.keys(this.db.playlists || {})) {
+        if (Array.isArray(this.db.playlists[pName])) {
+          this.db.playlists[pName] = this.db.playlists[pName].filter(id => validIds.has(id));
+        }
+      }
+
+      const afterSig = JSON.stringify(this.db.tracks.map(t => `${t.id}:${t.filename}:${t.sizeBytes || 0}`));
+      if (beforeSig !== afterSig) {
+        this.saveDatabase();
+        return true;
+      }
+      return false;
     } catch (e) {
       console.error('[LibraryService] Error in resyncDisk:', e.message);
+      return false;
     }
   }
 }

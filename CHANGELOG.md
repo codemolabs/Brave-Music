@@ -7,27 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.35-r] - 2026-12-22
+
+### Added
+- **CastLabs Chromium + Widevine DRM Production Runtime**: Unified both Debian (`.deb`) and Ubuntu Snap (`.snap`) packages onto CastLabs Electron `45.5.0+wvcus` + compiled Rust `brave-music-engine` (`crates/brave-music-core`), enabling native Spotify Web Player Widevine playback and YouTube Music video/audio streaming without external playback bridges.
+- **External Chrome CDP Authentication (`YTMDevtoolsAuthService`)**: Launches an isolated Chromium/Chrome browser profile and monitors Chrome DevTools Protocol targets/cookies (`_waitForCdpBrowserWs`, `_evaluateCdpAuthState`, `_injectCdpCookies`) to bypass embedded-browser Google blocks, sync sessions back into `persist:bravemusic`, and clean session cookies on logout (`logoutService`).
+- **Floating Download Control & Multi-Download Stack (`src/js/provider-download-float.js`)**: Rebuilt the movable circular Download trigger over Spotify and YouTube Music with expand-on-hover styling, live active transfer cards (`1..N` stacked progress cards mirrored in both the Float popup and the **Downloads** tab), activity count badge on the Downloads tab, quiet download cancellation (`cancelDownload`), deferred collection creation until Track 1 saves, and YouTube `RD` Mix seed preservation.
+- **Standardized Responsive Window Management (`main.js`)**: Clamped window geometry (`1280x800` default, `760x560` minimum via `clampWindowBounds` / `getConstrainedWindowBounds`), perimeter resize grips, Ubuntu desktop window controls menu (`Window Size` presets via `showWindowMenu`), and top-right Browser Settings/Permissions popover.
+- **Live Folder Auto-Sync & `Select`-Only Deletion**: `LibraryService` (`fs.watch`) automatically reconciles external disk additions/deletions, while Downloads & Library deletion uses explicit multi-select (`Select`) mode instead of exposed row delete buttons.
+- **Packaging & Docs Refresh**: Synchronized `Install/Linux/build-deb.sh` and `Install/Linux/build-snap.sh` on CastLabs Electron + `brave-music-engine` (`1.0.35-r`) alongside updated documentation under `docs/` and `README.md`.
+
+### Fixed
+- **Info / About Dialog Restored (`#about-modal`)**: Restored `src/assets/cosl-logo.png` cleanly framed inside `.about-cosl-logo-wrap` and returned the simple white Information popup styling with clear `Email Us`, `Update`, and `Report` action buttons.
+- **Download Card Clutter & Toast Overlap**: Removed extraneous engine/quality badge clutter inside active download cards (`createOrUpdateDownloadCard`) and eliminated stacked notification overlap when resizing down to `760x560` / `840x620`.
+
+---
+
 ## [1.0.19-r] - 2026-11-13
 
 ### Added
-- **Official Ubuntu Snap Store & Debian Packaging**: Added Snapcraft manifest (`snap/snapcraft.yaml`), automated builder (`Install/Linux/build-snap.sh`), self-contained `backend/bin/` binaries (`yt-dlp` with `yt_dlp_ejs`, `node` EJS shim, `ffmpeg`, `ffprobe`, and shared audio libs), alongside `brave-music_1.0.19-r_amd64.deb`.
-- **Smart Dual-Mode Authentication**: Profile Sign-In modal uses Default Browser Auto-Sync (bypassing Google embedded browser blocks) into `persist:bravemusic` browser memory with Emergency `.json` cookie recovery, while inside-app webview navigation stays in-app.
-- **Spotify Pathfinder & Sequential Playlist/Mix Engine**: Added paginated Pathfinder GraphQL (`fetchPlaylist`, >100 tracks), `/intl-xx/` localized Spotify URL normalization, Artist top tracks, Personalized Mix support via `sp_dc` session cookies, YouTube `RD` Mix seed preservation, relaxed Spotify-to-YouTube search fallback, and direct 320kbps MP3 + ID3v2 metadata embedding (`title`, `artist`, `album`, `track`).
-- **Enhanced Collections & Library UI**: Added auto-detection for playlist/mix URLs on input, 2x2 collection collage covers, provider source pills (`Spotify` / `YouTube` / `Collection`), audio format badges (`MP3`, `FLAC`, `M4A`, `VIDEO`), clickable collection links, and `1..N` ordered `Play All`.
-- **Official Brand Mascot Icon & Full Linux Desktop Integration**: Multi-resolution `.ico`, 512x512 PNG, SVG, hicolor icons, `app.requestSingleInstanceLock()`, and `StartupWMClass=brave-music` grouping.
-- **Modern Cross-Platform Native Stack Preview (`--new-stack`)**: Modular Rust core (`crates/brave-music-core`) and `tauri-preview` with 206 Partial Content Range streaming.
+- **Official Ubuntu Snap Store & Debian Packaging**: Added Snapcraft manifest (`snap/snapcraft.yaml`), automated builder (`Install/Linux/build-snap.sh`), and self-contained `backend/bin/` binaries (`yt-dlp`, `qjs`, `node`, `ffmpeg`, `ffprobe`, and shared audio libs).
+- **Spotify Pathfinder & Sequential Playlist/Mix Engine**: Added paginated Pathfinder GraphQL (`fetchPlaylist`), `/intl-xx/` localized Spotify URL normalization, Artist top tracks, Personalized Mix support via `sp_dc` session cookies, YouTube `RD` Mix seed preservation, and 320kbps MP3 + ID3v2 metadata embedding.
+- **Enhanced Collections & Library UI**: Added auto-detection for playlist/mix URLs on input, 2x2 collection collage covers, provider source pills (`Spotify` / `YouTube` / `Collection`), audio format badges (`MP3`, `FLAC`, `M4A`, `VIDEO`), and `1..N` ordered `Play All`.
+- **Official Brand Mascot Icon & Linux Desktop Integration**: Multi-resolution `.ico`, 512x512 PNG, SVG, hicolor icons, `app.requestSingleInstanceLock()`, and `StartupWMClass=brave-music` grouping.
 
 ### Fixed
-- **Spotify Mixes/Playlists Downloading 1 Track Bug**: Fixed regexes that missed `/intl-xx/` & `/artist/` paths and prevented Spotify playlist/mix URLs from falling back to single-track oEmbed `ytsearch1:` while still saving as a playlist; fixed `yt-dlp` client flags (`web_embedded,web,default`) replacing broken `tv,web` reloads and fixed `Play All` track ordering so playlists always play in `1..N` provider sequence.
-- **Webview Black Screen Layout & Zero-Jank Smooth Scrolling**: Fixed `.stream-view-active`, removed conflicting CSS scroll overrides, debounced Shields scans to 350ms, and eliminated fractional `scale()` font blur.
+- **Spotify Mixes/Playlists Downloading 1 Track Bug**: Fixed regexes that missed `/intl-xx/` & `/artist/` paths and prevented broken single-track oEmbed fallbacks on collection URLs.
+- **Webview Black Screen Layout & Smooth Scrolling**: Fixed `.stream-view-active`, debounced Shields scans to 350ms (`scheduleScan`), and eliminated fractional `scale()` font blur.
 
 ---
 
 ## [1.0.18] - 2026-10-24
 
 ### Added
-- **npm GitHub Packages Scoping**: Published package under `@codemolabs/brave-music` with zero-install `npx @codemolabs/brave-music` support.
-- **Multi-Platform Distribution Scheme**: Structured directory hierarchy under `Install/Linux/`, `Install/MacOS/`, and `Install/Android/`.
+- **npm GitHub Packages Scoping**: Published package under `@codemolabs/brave-music` with `npx @codemolabs/brave-music` support.
 - **Zero-Telemetry Policy**: 100% on-device processing with no external telemetry or activity tracking.
 
 ---
@@ -35,18 +48,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.17] - 2026-10-18
 
 ### Changed
-- **Playback Context Scoping**: Strict boundary isolation ensuring playback controls (Previous/Next) operate strictly within the currently active service.
-- **Information Dialog Clean Version**: Streamlined version display in user-facing information dialogs.
+- **Playback Context Scoping**: Strict boundary isolation ensuring Previous/Next controls operate strictly within the active service context.
 
 ---
 
 ## [1.0.16] - 2026-10-12
 
 ### Added
-- **Linux MPRIS2 Integration**: Native `org.mpris.MediaPlayer2.bravemusic` D-Bus service integration with system tray, lock screen, and top panel media controller widgets.
-- **Hardware Media Keys**: System-wide multimedia keyboard key handling for Play, Pause, Next, and Previous.
-- **Bidirectional Metadata Sync**: Real-time position, volume, shuffle, repeat, track title, artist, and album art synchronization.
+- **Linux MPRIS2 Integration**: Native `org.mpris.MediaPlayer2.bravemusic` D-Bus service integration with system tray, lock screen, hardware media keys, and panel controls.
 
 ---
 
-For detailed release history and SHA-256 verification hashes, see [docs/RELEASE.md](docs/RELEASE.md).
+For release archives and SHA-256 verification checksums, see [docs/RELEASE.md](docs/RELEASE.md).

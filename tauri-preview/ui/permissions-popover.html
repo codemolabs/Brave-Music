@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Site Controls &amp; Permissions</title>
+  <style>
+    :root {
+      --surface: #181a1f;
+      --surface-subtle: #20232a;
+      --surface-hover: #272b34;
+      --border: rgba(255, 255, 255, 0.11);
+      --border-strong: rgba(255, 255, 255, 0.22);
+      --text: #f5f7fa;
+      --text-secondary: #a1a8b5;
+      --danger: #f87171;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #181a1f;
+      color: var(--text);
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .popover-shell {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 0;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.62);
+      overflow: hidden;
+      animation: popIn 160ms cubic-bezier(0.2, 0, 0, 1) both;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      background: #14161b;
+      flex-shrink: 0;
+    }
+
+    .site-meta {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .site-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+
+    .site-text {
+      min-width: 0;
+    }
+
+    .site-host {
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .site-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--surface-hover);
+      color: #ffffff;
+    }
+
+    .text-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .text-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    button:focus-visible, select:focus-visible, input:focus-visible {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
+    }
+
+    .scroll-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.2) #181a1f;
+    }
+
+    .scroll-body::-webkit-scrollbar { width: 5px; background: #181a1f; }
+    .scroll-body::-webkit-scrollbar-track { background: #181a1f; }
+    .scroll-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 999px; }
+
+    /* Live Permission Prompt Banner */
+    .prompt-banner {
+      padding: 10px;
+      border-radius: 9px;
+      background: #232730;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .prompt-banner[hidden] { display: none; }
+    .prompt-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+    .prompt-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .prompt-actions {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .btn-solid {
+      height: 28px;
+      border: 0;
+      border-radius: 7px;
+      background: #ffffff;
+      color: #111317;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .btn-solid:hover { background: #e5e7eb; }
+
+    /* Quick Strip (Zoom + Mute) */
+    .quick-strip {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .zoom-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .zoom-step {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: #ffffff;
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .zoom-step:hover { background: var(--surface-hover); }
+    .zoom-readout {
+      min-width: 44px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      cursor: pointer;
+      background: transparent;
+      border: 0;
+    }
+    .mute-pill {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .mute-pill.is-muted {
+      background: #ffffff;
+      color: #111317;
+      border-color: #ffffff;
+    }
+
+    /* Section Groups */
+    .group {
+      display: flex;
+      flex-direction: column;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 34px;
+      padding: 5px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    }
+    .row:last-child { border-bottom: 0; }
+    label.row { cursor: pointer; }
+    label.row:hover { background: rgba(255, 255, 255, 0.03); }
+
+    .row-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: #f3f4f6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Pure-DOM Material Dark Switch */
+    .switch-control {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .switch-input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      pointer-events: none;
+    }
+    .switch-track {
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: #2c303a;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .switch-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #aeb6c4;
+      transition: transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms ease;
+    }
+    .switch-input:checked + .switch-track {
+      background: #ffffff;
+      border-color: #ffffff;
+    }
+    .switch-input:checked + .switch-track .switch-thumb {
+      background: #111317;
+      transform: translateX(14px);
+    }
+    .switch-input:focus-visible + .switch-track {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
+    }
+
+    /* Compact Material Select */
+    select.perm-select {
+      appearance: none;
+      -webkit-appearance: none;
+      color-scheme: dark;
+      background-color: #14161b;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a8b5' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 7px center;
+      color: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      height: 25px;
+      padding: 0 24px 0 8px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      flex-shrink: 0;
+      min-width: 92px;
+    }
+    select.perm-select:hover { border-color: var(--border-strong); }
+    select.perm-select option { background: #14161b; color: #ffffff; }
+
+    .actions-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+    .action-btn {
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .action-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .action-btn.confirm-danger {
+      background: rgba(248, 113, 113, 0.16);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fca5a5;
+    }
+
+    .footer-status {
+      padding: 8px 12px;
+      border-top: 1px solid var(--border);
+      background: #14161b;
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      display: inline-block;
+      margin-right: 6px;
+      flex-shrink: 0;
+    }
+    .status-dot.warn { background: var(--warn); }
+    .status-inline {
+      display: flex;
+      align-items: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toast-line {
+      font-size: 12px;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <section class="popover-shell" role="dialog" aria-label="Tab Permissions and Site Controls">
+    <header class="header">
+      <div class="site-meta">
+        <div class="site-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </div>
+        <div class="site-text">
+          <div class="site-host" id="site-host">music.youtube.com</div>
+          <div class="site-sub" id="site-sub">Tab permissions</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="btn-reload" title="Reload active tab" aria-label="Reload active tab">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+        </button>
+        <button type="button" class="text-btn" id="btn-reset" title="Reset permissions to defaults">Reset</button>
+        <button type="button" class="icon-btn" id="btn-close" title="Close (Esc)" aria-label="Close site controls">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="scroll-body">
+      <div class="prompt-banner" id="prompt-banner" hidden>
+        <div>
+          <div class="prompt-title" id="prompt-title">Permission requested</div>
+          <div class="prompt-sub" id="prompt-sub">Site is requesting device access.</div>
+        </div>
+        <div class="prompt-actions">
+          <button type="button" class="text-btn" id="btn-perm-block">Block</button>
+          <button type="button" class="text-btn" id="btn-perm-once">Once</button>
+          <button type="button" class="btn-solid" id="btn-perm-allow">Allow</button>
+        </div>
+      </div>
+
+      <div class="quick-strip">
+        <div class="zoom-group">
+          <button type="button" class="zoom-step" id="btn-zoom-out" aria-label="Zoom out">&minus;</button>
+          <button type="button" class="zoom-readout" id="btn-zoom-reset" title="Reset zoom to 100%">100%</button>
+          <button type="button" class="zoom-step" id="btn-zoom-in" aria-label="Zoom in">+</button>
+        </div>
+        <button type="button" class="mute-pill" id="btn-mute-toggle">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="mute-icon">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+          <span id="mute-label">Sound On</span>
+        </button>
+      </div>
+
+      <div class="group">
+        <label class="row">
+          <span class="row-name">Popups &amp; Sign-In Windows</span>
+          <span class="switch-control">
+            <input type="checkbox" class="switch-input" id="sw-popups" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+        <label class="row">
+          <span class="row-name">Autoplay Media</span>
+          <span class="switch-control">
+            <input type="checkbox" class="switch-input" id="sw-autoplay" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+        <label class="row">
+          <span class="row-name">Video, MSE &amp; Fullscreen</span>
+          <span class="switch-control">
+            <input type="checkbox" class="switch-input" id="sw-video" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+        <label class="row">
+          <span class="row-name">Protected Audio (DRM)</span>
+          <span class="switch-control">
+            <input type="checkbox" class="switch-input" id="sw-drm" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+        <label class="row">
+          <span class="row-name">Clipboard Access</span>
+          <span class="switch-control">
+            <input type="checkbox" class="switch-input" id="sw-clipboard" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="row">
+          <span class="row-name">Microphone</span>
+          <select class="perm-select" id="sel-mic" aria-label="Microphone permission">
+            <option value="allow">Allow</option>
+            <option value="ask">Ask</option>
+            <option value="block">Block</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="row-name">Camera</span>
+          <select class="perm-select" id="sel-cam" aria-label="Camera permission">
+            <option value="ask">Ask</option>
+            <option value="allow">Allow</option>
+            <option value="block">Block</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="row-name">Location</span>
+          <select class="perm-select" id="sel-loc" aria-label="Location permission">
+            <option value="ask">Ask</option>
+            <option value="allow">Allow</option>
+            <option value="block">Block</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="row-name">Notifications</span>
+          <select class="perm-select" id="sel-notif" aria-label="Notifications permission">
+            <option value="allow">Allow</option>
+            <option value="ask">Ask</option>
+            <option value="block">Block</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="row">
+          <span class="row-name">Cookies</span>
+          <select class="perm-select" id="sel-cookies" aria-label="Cookies policy">
+            <option value="all">Allow All</option>
+            <option value="no_third_party">No 3rd-Party</option>
+            <option value="none">Block All</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="row-name">Graphics Acceleration</span>
+          <select class="perm-select" id="sel-hw" aria-label="Graphics acceleration">
+            <option value="on_demand">Auto</option>
+            <option value="always">Always</option>
+            <option value="never">Software</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions-pair">
+        <button type="button" class="action-btn" id="btn-clear-cache">Clear Cache</button>
+        <button type="button" class="action-btn" id="btn-clear-cookies">Clear Cookies</button>
+      </div>
+    </div>
+
+    <footer class="footer-status">
+      <div class="status-inline">
+        <span class="status-dot" id="diag-dot"></span>
+        <span id="diag-text">WebKitGTK · Checking codecs…</span>
+      </div>
+      <span class="toast-line" id="toast-line"></span>
+    </footer>
+  </section>
+
+  <script src="js/permissions-popover.js"></script>
+</body>
+</html>

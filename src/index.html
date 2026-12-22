@@ -4,16 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Brave Music</title>
-  <!-- Google Font: Outfit (Clean modern sans-serif) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body class="dark-theme stream-view-active">
 
+  <!-- Perimeter Window Resize Grips (Ubuntu / Frameless Desktop Support) -->
+  <div class="window-resize-handle resize-n" data-resize-dir="n" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-s" data-resize-dir="s" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-w" data-resize-dir="w" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-e" data-resize-dir="e" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-nw" data-resize-dir="nw" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-ne" data-resize-dir="ne" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-sw" data-resize-dir="sw" aria-hidden="true"></div>
+  <div class="window-resize-handle resize-se" data-resize-dir="se" aria-hidden="true"></div>
+
   <!-- Top Title & Navigation Bar -->
-  <header class="app-header">
+  <header class="app-header" id="app-header">
     <!-- Left: Navigation Tabs (Dynamic Pills) & History Controls -->
     <div class="header-left">
       <div class="header-history-nav">
@@ -54,6 +60,7 @@
           </span>
           <span class="tab-label">Downloads</span>
           <span class="library-count-pill" id="library-count-badge">0</span>
+          <span class="dl-activity-badge" id="downloads-activity-badge" hidden aria-live="polite">0</span>
         </button>
       </nav>
     </div>
@@ -65,16 +72,17 @@
       </div>
     </div>
 
-    <!-- Right: Shields Counter, Refresh, Credits & Window Controls -->
+    <!-- Right: Shields Counter, Auth, Refresh, About, Tab Permissions & Window Controls -->
     <div class="header-right">
-      <!-- Active Brave Shields block badge -->
       <button type="button" class="ads-blocked-label is-active" id="shield-count-label"
         title="Brave Shields Active — Click to view protection count" aria-live="polite">
-        <span class="shield-live-dot" aria-hidden="true"></span>
-        <span class="shield-count-text">0 ads blocked</span>
+        <svg class="shield-pill-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        <span class="shield-count-text" id="shield-count-text"><span class="shield-count-num">0</span> <span class="shield-count-words">ads blocked</span></span>
       </button>
 
-      <!-- User Account / Login Button (Simple Empty Profile Icon) -->
+      <!-- User Account / Login Button -->
       <button class="icon-action-btn" id="btn-auth-sync" title="Sign In &amp; Account" aria-label="Sign In or Manage Account">
         <svg class="auth-sync-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
@@ -90,7 +98,7 @@
         </svg>
       </button>
 
-      <button class="icon-action-btn btn-about-info" id="btn-about" title="About Developer & Credits" aria-label="About Developer & Credits">
+      <button class="icon-action-btn btn-about-info" id="btn-about" title="About Brave Music" aria-label="About Brave Music">
         <svg class="info-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="10"></circle>
           <line x1="12" y1="16" x2="12" y2="12"></line>
@@ -98,14 +106,44 @@
         </svg>
       </button>
 
+      <button class="icon-action-btn btn-browser-settings" id="btn-browser-settings"
+        title="Tab Permissions &amp; Site Controls" aria-label="Tab Permissions and Site Controls"
+        aria-haspopup="dialog" aria-expanded="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="21" x2="4" y2="14"></line>
+          <line x1="4" y1="10" x2="4" y2="3"></line>
+          <line x1="12" y1="21" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12" y2="3"></line>
+          <line x1="20" y1="21" x2="20" y2="16"></line>
+          <line x1="20" y1="12" x2="20" y2="3"></line>
+          <line x1="1" y1="14" x2="7" y2="14"></line>
+          <line x1="9" y1="8" x2="15" y2="8"></line>
+          <line x1="17" y1="16" x2="23" y2="16"></line>
+        </svg>
+        <span class="browser-zoom-badge" id="browser-zoom-badge" style="display: none;">100%</span>
+      </button>
+
       <div class="window-controls">
-        <button class="win-btn win-min" id="win-min" title="Minimize">
+        <button class="win-btn win-menu" id="win-menu" title="Window Options" aria-label="Window Options">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="3" y1="9" x2="21" y2="9"></line>
+            <polyline points="9 14 12 17 15 14"></polyline>
+          </svg>
+        </button>
+        <button class="win-btn win-min" id="win-min" title="Minimize" aria-label="Minimize Window">
           <svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg>
         </button>
-        <button class="win-btn win-max" id="win-max" title="Maximize">
-          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+        <button class="win-btn win-max" id="win-max" title="Maximize" aria-label="Maximize or Restore Window">
+          <svg class="icon-win-maximize" width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+          <svg class="icon-win-restore" width="10" height="10" viewBox="0 0 10 10" style="display:none;">
+            <path d="M2.5 3.5h5v5h-5z" stroke="currentColor" stroke-width="1.15" fill="none"/>
+            <path d="M3.5 3.5V2h4.5v4.5H6.5" stroke="currentColor" stroke-width="1.15" fill="none"/>
+          </svg>
         </button>
-        <button class="win-btn win-close" id="win-close" title="Close">
+        <button class="win-btn win-close" id="win-close" title="Close" aria-label="Close Window">
           <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1 L9 9 M9 1 L1 9" stroke="currentColor" stroke-width="1.2"/></svg>
         </button>
       </div>
@@ -138,38 +176,54 @@
     <section class="view-panel" id="panel-downloads-view">
       <div class="downloads-container">
         
-        <!-- Top Hero Toolbar -->
-        <div class="downloads-hero">
+        <!-- Downloads Header -->
+        <div class="downloads-hero dl-material-hero">
           <div class="hero-left">
-            <h1 class="hero-title">Offline Music Library</h1>
-            <p class="hero-subtitle">High-fidelity offline music playback and streaming engine</p>
+            <h1 class="hero-title">Downloads</h1>
+            <div class="dl-meta-row">
+              <span class="hero-subtitle" id="dl-summary-line">0 files · 0.0 MB</span>
+              <button type="button" class="dl-path-chip" id="btn-dl-path-chip" title="Click to open download folder">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                <span id="dl-folder-path">~/.local/share/brave-music/downloads</span>
+              </button>
+            </div>
           </div>
 
-          <div class="hero-right">
-            <button class="ghost-btn" id="btn-create-playlist" title="Create Custom Playlist">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <div class="hero-right dl-toolbar-actions">
+            <button class="ghost-btn" id="btn-sync-folder" title="Rescan download folder for added or deleted files">
+              <svg class="sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              <span>Sync Folder</span>
+            </button>
+            <button class="ghost-btn" id="btn-create-playlist" title="Create Playlist">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
               </svg>
               <span>New Playlist</span>
             </button>
-            <button class="ghost-btn" id="btn-import-music" title="Add Music from Local Files to Library">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <button class="ghost-btn" id="btn-import-music" title="Import local audio or video files">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M9 18V5l12-2v13"></path>
                 <circle cx="6" cy="18" r="3"></circle>
                 <circle cx="18" cy="16" r="3"></circle>
               </svg>
-              <span>Add from Files</span>
+              <span>Import Files</span>
             </button>
-            <div class="folder-action-cluster" style="display: inline-flex; align-items: center; gap: 4px;">
+            <div class="folder-action-cluster">
               <button class="ghost-btn" id="btn-open-folder" title="Open Downloads in File Manager">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                 </svg>
                 <span>Open Folder</span>
               </button>
-              <button class="ghost-btn icon-only-btn folder-settings-btn" id="btn-folder-settings" title="Customize Download Folder Location" style="width: 36px; height: 36px; padding: 0; justify-content: center;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <button class="ghost-btn icon-only-btn folder-settings-btn" id="btn-folder-settings" title="Change Download Folder Location" aria-label="Change download folder location">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <circle cx="12" cy="12" r="3"></circle>
                   <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                 </svg>
@@ -178,14 +232,15 @@
           </div>
         </div>
 
-        <!-- Inline Quick Download Bar -->
+        <!-- Quick Download Command Bar -->
         <div class="download-bar-card">
           <div class="input-group">
             <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
               <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
             </svg>
-            <input type="text" id="input-download-url" placeholder="Paste YouTube / Spotify track or playlist URL…" autocomplete="off" spellcheck="false">
+            <input type="text" id="input-download-url" placeholder="Paste YouTube Music or Spotify track / playlist URL…" autocomplete="off" spellcheck="false">
+            <span class="dl-url-chip" id="dl-url-chip" hidden style="display: none;">YT Track</span>
           </div>
 
           <!-- Format Selector (Audio MP3 / FLAC / M4A / Video MP4) -->
@@ -242,23 +297,8 @@
           </button>
         </div>
 
-        <!-- Live Download Progress Banner (Hidden by default) -->
-        <div class="active-download-card" id="download-progress-box" style="display: none;">
-          <div class="progress-info">
-            <div class="progress-details">
-              <div class="spinner-ring"></div>
-              <span class="progress-title" id="progress-status-label">Downloading track from provider…</span>
-            </div>
-            <div class="progress-stats">
-              <span class="progress-metric" id="progress-speed">0.0 MB/s</span>
-              <span class="progress-percent" id="progress-percent-val">0%</span>
-              <button class="ghost-btn" id="btn-cancel-download" title="Cancel active download" style="height: 24px; padding: 0 8px; font-size: 0.72rem; border-radius: 4px; color: #f87171; border: 1px solid rgba(248, 113, 113, 0.3); margin-left: 6px;">Cancel</button>
-            </div>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="progress-fill-bar" style="width: 0%;"></div>
-          </div>
-        </div>
+        <!-- Live Multi-Download Progress Stack (Hidden by default) -->
+        <div class="active-downloads-list" id="active-downloads-list" style="display: none;"></div>
 
         <!-- Filter, Sort & Search Toolbar -->
         <div class="filter-bar">
@@ -774,7 +814,7 @@
     </div>
   </div>
 
-  <!-- Redesigned Professional White Information / About Modal Dialog -->
+  <!-- Clean White Information / About Modal Dialog -->
   <div class="modal-backdrop" id="about-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="about-title">
     <div class="modal-card modal-card-about-white">
       <div class="modal-header modal-header-about-white">
@@ -788,23 +828,23 @@
       </div>
 
       <div class="modal-body about-white-scrollable">
-        <!-- 1st: Centered Codemo Open Source Labs Identity -->
+        <!-- Centered Codemo Open Source Labs Identity -->
         <div class="about-cosl-center-hero">
           <div class="about-cosl-logo-wrap">
             <img src="assets/cosl-logo.png" alt="Codemo Open Source Labs" class="about-cosl-center-logo">
           </div>
           <h4 class="about-cosl-center-title">Product Owned by Codemo Open Source Labs</h4>
           <p class="about-cosl-center-sub">Open Source Collective &amp; Engineering Lab</p>
-          <span class="about-cosl-center-version" id="about-app-version">Version v1.0.19-r</span>
+          <span class="about-cosl-center-version" id="about-app-version">Version v1.0.35-r</span>
         </div>
 
         <div class="about-white-divider"></div>
 
-        <!-- Developer Section: Lead Architect & Developer Below Name -->
+        <!-- Developer Section -->
         <div class="about-dev-section-white">
           <div class="about-dev-card-white">
             <div class="about-dev-avatar-wrap-white">
-              <img class="about-dev-avatar-img-white" id="about-dev-avatar" src="https://github.com/uzairshahidgithub.png" alt="Uzair Shahid" onerror="this.src='assets/app-icon.svg'">
+              <img class="about-dev-avatar-img-white" id="about-dev-avatar" src="https://github.com/uzairshahidgithub.png" alt="Uzair Shahid" onerror="this.onerror=null;this.src='assets/app-icon.png'">
             </div>
             <div class="about-dev-info-white">
               <div class="about-dev-name-row-white">
@@ -823,14 +863,14 @@
 
         <div class="about-white-divider"></div>
 
-        <!-- Legalization Statement (Clean Simple Bubble) -->
-        <div class="about-legal-bubble">
+        <!-- Clean Statement -->
+        <div class="about-legal-bubble-white">
           <p class="about-legal-text-white">
-            The blocker and this OTT making purpose is to improve our daily life productivity activity of One Solid Music Platform with No Messy Subscription Forcing Model and also its Open Source Run Based on Donations So if you want to Donate you Email us Through <strong>cosl@codemoteams.org</strong> we send bank information. But Requires your Valid Identity and if Any Query you Contact through this Email.
+            Brave Music removes disruptive streaming clutter while unifying YouTube Music, Spotify, and your offline library in one open-source desktop player. Maintained independently through community support — contact <strong>cosl@codemoteams.org</strong> with valid details for donations or general inquiries.
           </p>
         </div>
 
-        <!-- Action Buttons Outside the Bubble: Email Us, Update & Report -->
+        <!-- Action Buttons: Email Us, Update & Report -->
         <div class="about-external-actions-row">
           <button class="about-white-action-btn" id="btn-email-donation" title="Email us at cosl@codemoteams.org">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -933,7 +973,6 @@
           <!-- Status Row (used when not logged in or during sync) -->
           <div class="login-status-row" id="ytm-status-row">
             <div class="login-status-chip" id="ytm-status-chip">
-              <span class="status-indicator-dot" id="ytm-status-dot"></span>
               <span class="status-text" id="ytm-status-label">Not logged in</span>
             </div>
             <button class="btn-login-signout" id="btn-ytm-signout" style="display: none;">Sign Out</button>
@@ -954,10 +993,6 @@
             <button class="btn-primary-login btn-ytm-brand" id="btn-start-ytm-cdp">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
               <span id="btn-ytm-cdp-label">Sign in to YouTube Music</span>
-            </button>
-
-            <button class="btn-secondary-login" id="btn-ytm-inapp-signin" type="button">
-              <span>Use Built-In Secure Sign-In Window Directly</span>
             </button>
 
             <!-- Active feedback & cancel -->
@@ -1019,7 +1054,6 @@
           <!-- Status Row -->
           <div class="login-status-row" id="spotify-status-row">
             <div class="login-status-chip" id="spotify-status-chip">
-              <span class="status-indicator-dot" id="spotify-status-dot"></span>
               <span class="status-text" id="spotify-status-label">Not logged in</span>
             </div>
             <button class="btn-login-signout" id="btn-spotify-signout" style="display: none;">Sign Out</button>
@@ -1040,10 +1074,6 @@
             <button class="btn-primary-login btn-spotify-brand" id="btn-start-spotify-login">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"/></svg>
               <span id="btn-spotify-login-label">Sign in to Spotify</span>
-            </button>
-
-            <button class="btn-secondary-login" id="btn-spotify-inapp-signin" type="button">
-              <span>Use Built-In Secure Sign-In Window Directly</span>
             </button>
 
             <!-- Active feedback & cancel -->
@@ -1074,6 +1104,159 @@
         <button class="btn-login-done" id="btn-cancel-auth-sync">Done</button>
       </div>
     </div>
+  </div>
+
+  <!-- Smart Tab Permissions & Site Controls Popup (Compact Material Dark) -->
+  <div class="perm-popover-backdrop" id="permissions-backdrop" style="display: none;">
+    <section class="perm-popover-shell" id="permissions-popover" role="dialog" aria-modal="false" aria-label="Tab Permissions and Site Controls">
+      <header class="perm-header">
+        <div class="perm-site-meta">
+          <div class="perm-site-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </div>
+          <div class="perm-site-text">
+            <div class="perm-site-host" id="perm-site-host">music.youtube.com</div>
+            <div class="perm-site-sub" id="perm-site-sub">Tab permissions</div>
+          </div>
+        </div>
+        <div class="perm-header-actions">
+          <button type="button" class="perm-icon-btn" id="perm-btn-reload" title="Reload active tab" aria-label="Reload active tab">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+          </button>
+          <button type="button" class="perm-text-btn" id="perm-btn-reset" title="Reset permissions to defaults">Reset</button>
+          <button type="button" class="perm-icon-btn" id="perm-btn-close" title="Close (Esc)" aria-label="Close site controls">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="perm-scroll-body">
+        <div class="perm-quick-strip">
+          <div class="perm-zoom-group">
+            <button type="button" class="perm-zoom-step" id="perm-btn-zoom-out" aria-label="Zoom out">&minus;</button>
+            <button type="button" class="perm-zoom-readout" id="perm-btn-zoom-reset" title="Reset zoom to 100%">100%</button>
+            <button type="button" class="perm-zoom-step" id="perm-btn-zoom-in" aria-label="Zoom in">+</button>
+          </div>
+          <button type="button" class="perm-mute-pill" id="perm-btn-mute-toggle">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="perm-mute-icon">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <span id="perm-mute-label">Sound On</span>
+          </button>
+        </div>
+
+        <div class="perm-group">
+          <label class="perm-row">
+            <span class="perm-row-name">Popups &amp; Sign-In Windows</span>
+            <span class="perm-switch-control">
+              <input type="checkbox" class="perm-switch-input" id="perm-sw-popups" checked>
+              <span class="perm-switch-track" aria-hidden="true"><span class="perm-switch-thumb"></span></span>
+            </span>
+          </label>
+          <label class="perm-row">
+            <span class="perm-row-name">Autoplay Media</span>
+            <span class="perm-switch-control">
+              <input type="checkbox" class="perm-switch-input" id="perm-sw-autoplay" checked>
+              <span class="perm-switch-track" aria-hidden="true"><span class="perm-switch-thumb"></span></span>
+            </span>
+          </label>
+          <label class="perm-row">
+            <span class="perm-row-name">Video, MSE &amp; Fullscreen</span>
+            <span class="perm-switch-control">
+              <input type="checkbox" class="perm-switch-input" id="perm-sw-video" checked>
+              <span class="perm-switch-track" aria-hidden="true"><span class="perm-switch-thumb"></span></span>
+            </span>
+          </label>
+          <label class="perm-row">
+            <span class="perm-row-name">Protected Audio (DRM)</span>
+            <span class="perm-switch-control">
+              <input type="checkbox" class="perm-switch-input" id="perm-sw-drm" checked>
+              <span class="perm-switch-track" aria-hidden="true"><span class="perm-switch-thumb"></span></span>
+            </span>
+          </label>
+          <label class="perm-row">
+            <span class="perm-row-name">Clipboard Access</span>
+            <span class="perm-switch-control">
+              <input type="checkbox" class="perm-switch-input" id="perm-sw-clipboard" checked>
+              <span class="perm-switch-track" aria-hidden="true"><span class="perm-switch-thumb"></span></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="perm-group">
+          <div class="perm-row">
+            <span class="perm-row-name">Microphone</span>
+            <select class="perm-select" id="perm-sel-mic" aria-label="Microphone permission">
+              <option value="allow">Allow</option>
+              <option value="ask">Ask</option>
+              <option value="block">Block</option>
+            </select>
+          </div>
+          <div class="perm-row">
+            <span class="perm-row-name">Camera</span>
+            <select class="perm-select" id="perm-sel-cam" aria-label="Camera permission">
+              <option value="ask">Ask</option>
+              <option value="allow">Allow</option>
+              <option value="block">Block</option>
+            </select>
+          </div>
+          <div class="perm-row">
+            <span class="perm-row-name">Location</span>
+            <select class="perm-select" id="perm-sel-loc" aria-label="Location permission">
+              <option value="ask">Ask</option>
+              <option value="allow">Allow</option>
+              <option value="block">Block</option>
+            </select>
+          </div>
+          <div class="perm-row">
+            <span class="perm-row-name">Notifications</span>
+            <select class="perm-select" id="perm-sel-notif" aria-label="Notifications permission">
+              <option value="allow">Allow</option>
+              <option value="ask">Ask</option>
+              <option value="block">Block</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="perm-group">
+          <div class="perm-row">
+            <span class="perm-row-name">Cookies</span>
+            <select class="perm-select" id="perm-sel-cookies" aria-label="Cookies policy">
+              <option value="all">Allow All</option>
+              <option value="no_third_party">No 3rd-Party</option>
+              <option value="none">Block All</option>
+            </select>
+          </div>
+          <div class="perm-row">
+            <span class="perm-row-name">Graphics Acceleration</span>
+            <select class="perm-select" id="perm-sel-hw" aria-label="Graphics acceleration">
+              <option value="on_demand">Auto</option>
+              <option value="always">Always</option>
+              <option value="never">Software</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="perm-actions-pair">
+          <button type="button" class="perm-action-btn" id="perm-btn-clear-cache">Clear Cache</button>
+          <button type="button" class="perm-action-btn" id="perm-btn-clear-cookies">Clear Cookies</button>
+        </div>
+      </div>
+
+      <footer class="perm-footer-status">
+        <span id="perm-diag-text">Chromium · Widevine Ready</span>
+        <span class="perm-toast-line" id="perm-toast-line"></span>
+      </footer>
+    </section>
   </div>
 
   <!-- Notification Toast -->

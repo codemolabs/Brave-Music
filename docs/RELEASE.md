@@ -2,6 +2,27 @@
 
 This document tracks official version releases, changelogs, binary checksums, and update schedules for Brave Music under Codemo Open Source Labs (Codemo OSL).
 
+### Release v1.0.35-r (Widevine Spotify Player, Chrome CDP Sign-In, Floating Downloads & Responsive UX)
+
+- **Release Tag**: `v1.0.35-r`
+- **Unified CastLabs Electron + Rust Core Stack**:
+  - Unified both Debian (`.deb`) and Ubuntu Snap (`.snap`) releases on CastLabs Electron (`45.5.0+wvcus`) + Widevine CDM paired with the compiled Rust core binary `brave-music-engine` (`crates/brave-music-core`), resolving Spotify Web Player DRM playback and supporting full YouTube Music video/audio playback.
+- **External Chrome CDP Sign-In (`YTMDevtoolsAuthService`)**:
+  - Launches an isolated external Chromium/Chrome browser profile and syncs session cookies back into Electron `persist:bravemusic` (`_waitForCdpBrowserWs`, `_evaluateCdpAuthState`, `_injectCdpCookies`, `logoutService`) to keep Google and Spotify authentication working smoothly.
+- **Floating Download Control & Multi-Download Stack (`src/js/provider-download-float.js`)**:
+  - Circular hover-expanding Floating Download trigger over Spotify and YouTube Music, compact download popup with live multi-download progress stack mirrored in the **Downloads** tab, activity badge (`1`, `2`, `3`), quiet cancellation, and deferred playlist creation until the first track saves.
+- **Downloads & Library Workflow Polish**:
+  - Auto-synced local downloads folder monitoring (`LibraryService` `fs.watch` + Rust `brave-music-engine`), `Select`-only multi-track batch deletion (no accidental inline row trash icon), and standardized responsive window clamping (`1280x800` default / `760x560` min) with Ubuntu desktop window sizing presets (`show-window-menu`).
+- **Simple White Information Modal (`#about-modal`)**:
+  - Restored `src/assets/cosl-logo.png` cleanly inside `.about-cosl-logo-wrap` alongside simple light popup styling, version readout (`Version v1.0.35-r`), `Email Us`, `Update`, and `Report` buttons.
+- **Official Linux Packages & Checksums (SHA-256)**:
+  - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.35-r_amd64.deb`
+    - SHA-256: `f85e268866333218189a3e370fd76cdb1d98b192b7045dabf5b0d3bdd67f946d`
+  - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.35-r_amd64.snap`
+    - SHA-256: `65ec9701a2b4ac4933fea9461a2d338061047d5c247a0cf371d5e6b8f764b1cd`
+
+---
+
 ### Release v1.0.19-r (Cross-Platform Architecture, Official Branding & Desktop Integration)
 
 - **Release Tag**: `v1.0.19-r`

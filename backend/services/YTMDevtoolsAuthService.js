@@ -41,6 +41,80 @@ class YTMDevtoolsAuthService {
     this.interactiveAuthCloser = null;
   }
 
+  _cleanProfileLocks(profileDir) {
+    if (!profileDir || !fs.existsSync(profileDir)) return;
+    for (const lockName of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+      const lockPath = path.join(profileDir, lockName);
+      try {
+        const st = fs.lstatSync(lockPath);
+        if (st.isSymbolicLink()) {
+          let pidAlive = false;
+          try {
+            const target = fs.readlinkSync(lockPath);
+            const parts = String(target).split('-');
+            const pid = parseInt(parts[parts.length - 1], 10);
+            if (Number.isInteger(pid) && pid > 1) {
+              process.kill(pid, 0);
+              pidAlive = true;
+            }
+          } catch (_) {}
+          if (!pidAlive) fs.unlinkSync(lockPath);
+        }
+      } catch (_) {}
+    }
+  }
+
+  _clearProfileCookies(profileDir) {
+    if (!profileDir) return;
+    for (const rel of ['Default/Cookies', 'Default/Cookies-journal', 'Default/Network/Cookies', 'Default/Network/Cookies-journal']) {
+      const target = path.join(profileDir, rel);
+      try {
+        if (fs.existsSync(target)) fs.unlinkSync(target);
+      } catch (_) {}
+    }
+  }
+
+  async _getPartitionSeedCookies(service = 'spotify') {
+    if (!session) return [];
+    const s = session.fromPartition(SHARED_PARTITION);
+    if (!s) return [];
+    try {
+      const all = await s.cookies.get({});
+      const isSpotify = service === 'spotify';
+      return all
+        .filter((c) => {
+          const d = (c.domain || '').toLowerCase();
+          return isSpotify
+            ? (d.includes('spotify.com') || d.includes('spotifycdn.com') || d.includes('scdn.co'))
+            : (d.includes('youtube.com') || d.includes('google.com'));
+        })
+        .map((c) => {
+          const rawSameSite = (c.sameSite || '').toLowerCase();
+          let sameSite = undefined;
+          if (rawSameSite === 'strict') sameSite = 'Strict';
+          else if (rawSameSite === 'lax') sameSite = 'Lax';
+          else if (rawSameSite === 'no_restriction') sameSite = 'None';
+          const rawDomain = String(c.domain || '').trim();
+          const cleanDomain = rawDomain.replace(/^\./, '') || (isSpotify ? 'spotify.com' : 'google.com');
+          const cookiePath = c.path || '/';
+          const out = {
+            url: `${c.secure ? 'https://' : 'http://'}${cleanDomain}${cookiePath}`,
+            name: c.name,
+            value: c.value,
+            domain: c.domain,
+            path: cookiePath,
+            secure: !!c.secure,
+            httpOnly: !!c.httpOnly
+          };
+          if (sameSite) out.sameSite = sameSite;
+          if (c.expirationDate && c.expirationDate > 0) out.expires = c.expirationDate;
+          return out;
+        });
+    } catch (_) {
+      return [];
+    }
+  }
+
   registerInteractiveAuthLauncher({ open, close } = {}) {
     if (typeof open === 'function') this.interactiveAuthLauncher = open;
     if (typeof close === 'function') this.interactiveAuthCloser = close;
@@ -94,15 +168,15 @@ class YTMDevtoolsAuthService {
       }
     }
 
-    // Brave Browser
+    // Brave Browser (prefer native packages over confined Snap before falling back)
     const braveCandidates = isWin ? [
       path.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
       path.join(progFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
       path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')
     ] : [
-      '/snap/bin/brave',
       '/usr/bin/brave-browser',
       '/usr/bin/brave',
+      '/snap/bin/brave',
       '/var/lib/snapd/snap/bin/brave'
     ];
     for (const bin of braveCandidates) {
@@ -133,9 +207,9 @@ class YTMDevtoolsAuthService {
       path.join(localAppData, 'Chromium', 'Application', 'chrome.exe'),
       path.join(progFiles, 'Chromium', 'Application', 'chrome.exe')
     ] : [
-      '/snap/bin/chromium',
       '/usr/bin/chromium',
-      '/usr/bin/chromium-browser'
+      '/usr/bin/chromium-browser',
+      '/snap/bin/chromium'
     ];
     for (const bin of chromiumCandidates) {
       if (bin && fs.existsSync(bin)) {
@@ -257,22 +331,103 @@ class YTMDevtoolsAuthService {
     };
   }
 
-  async startCdpLogin(service = 'youtube', preferredBrowser = 'auto') {
+  async startCdpLogin(service = 'youtube', preferredBrowser = 'auto', customUrl = '') {
     this.cancelCdpLogin(undefined, true);
     const attemptId = this.loginAttemptId;
     const normalizedService = (service || 'youtube').toLowerCase() === 'spotify' ? 'spotify' : 'youtube';
     this.activeLoginService = normalizedService;
     const isSpotify = normalizedService === 'spotify';
 
+    const targetUrl = (customUrl && /^https:\/\//i.test(customUrl))
+      ? customUrl
+      : (isSpotify
+        ? 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F'
+        : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F');
+
+    // Prefer launching a genuine separate Chromium/Chrome/Brave app popup window via CDP so Google passes trust checks natively.
+    const detected = this.detectBrowsers();
+    const externalBrowser = detected.find((b) => !b.path.startsWith('/snap/')) || detected[0] || null;
+    if (preferredBrowser !== 'in-app' && externalBrowser) {
+      let cdpConnected = false;
+      try {
+        const port = await this.getFreePort();
+        const profileDir = isSpotify ? this.spotifyProfileDir : this.ytmProfileDir;
+        fs.mkdirSync(profileDir, { recursive: true });
+        this._cleanProfileLocks(profileDir);
+
+        // When continuing a Spotify OAuth redirect into Google, seed Spotify CSRF cookies into Chrome before navigation.
+        const seedCookies = (isSpotify && customUrl && /accounts\.google\./i.test(customUrl))
+          ? await this._getPartitionSeedCookies('spotify')
+          : [];
+        const initialUrl = seedCookies.length > 0 ? 'about:blank' : targetUrl;
+
+        const child = spawn(externalBrowser.path, [
+          `--remote-debugging-port=${port}`,
+          '--remote-allow-origins=*',
+          `--user-data-dir=${profileDir}`,
+          `--app=${initialUrl}`,
+          '--window-size=560,720',
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--new-window'
+        ], {
+          stdio: 'ignore',
+          windowsHide: false
+        });
+        this.activeProcess = child;
+
+        this._notify('status', {
+          service: normalizedService,
+          state: 'waiting_login',
+          mode: 'external-cdp',
+          message: `Opened ${externalBrowser.name} sign-in popup. Finish sign-in there and Brave Music will sync automatically.`
+        });
+
+        const browserWsUrl = await this._waitForCdpBrowserWs(port, 12000);
+        const fallbackTarget = browserWsUrl ? null : await this._waitForCdpTarget(port, 4000);
+        const wsEndpoint = browserWsUrl || fallbackTarget?.webSocketDebuggerUrl;
+        if (wsEndpoint && attemptId === this.loginAttemptId) {
+          cdpConnected = true;
+          const result = await this._connectAndPollCookies(wsEndpoint, port, normalizedService, child, {
+            isBrowserWs: Boolean(browserWsUrl),
+            seedCookies,
+            navigateAfterSeedUrl: seedCookies.length > 0 ? targetUrl : ''
+          });
+          const account = this.saveUserAccount(normalizedService, {
+            name: isSpotify ? 'Spotify Account' : 'Google Account',
+            email: isSpotify ? 'Active Spotify Session' : 'Active Google Session',
+            authenticated: true,
+            source: 'external-browser-cdp'
+          });
+          return {
+            success: true,
+            service: normalizedService,
+            count: result?.count || 0,
+            hasLogin: true,
+            account: account.account
+          };
+        }
+        try { child.kill('SIGTERM'); } catch (_) {}
+        if (this.activeProcess === child) this.activeProcess = null;
+      } catch (cdpErr) {
+        if (attemptId !== this.loginAttemptId) throw new Error('Sign-in cancelled.');
+        if (cdpConnected || cdpErr?.userClosed) {
+          this._notify('status', {
+            service: normalizedService,
+            state: 'error',
+            message: cdpErr?.message || 'Sign-in was not completed in the browser popup.'
+          });
+          throw cdpErr;
+        }
+        console.warn('[CDP-Auth] External browser popup fallback notice:', cdpErr?.message || cdpErr);
+      }
+    }
+
     const authSyncService = require('./AuthSyncService');
     const hostAccess = authSyncService.hasAccessibleHostBrowsers();
     const wantsInAppWindow =
       preferredBrowser === 'in-app' ||
-      (preferredBrowser !== 'external' && !hostAccess.accessible && typeof this.interactiveAuthLauncher === 'function');
-
-    const targetUrl = isSpotify
-      ? 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F'
-      : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F';
+      (preferredBrowser !== 'external' && typeof this.interactiveAuthLauncher === 'function');
 
     let authWindowHandle = null;
     let authWindowClosed = false;
@@ -433,6 +588,31 @@ class YTMDevtoolsAuthService {
     );
   }
 
+  async _waitForCdpBrowserWs(port, timeoutMs = 12000) {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeoutMs) {
+      if (!this.activeProcess) return null;
+      try {
+        const version = await new Promise((resolve, reject) => {
+          const req = http.get(`http://127.0.0.1:${port}/json/version`, (res) => {
+            let data = '';
+            res.on('data', chunk => { data += chunk; });
+            res.on('end', () => {
+              try { resolve(JSON.parse(data)); } catch (e) { resolve(null); }
+            });
+          });
+          req.on('error', reject);
+          req.setTimeout(1500, () => { req.destroy(); reject(new Error('timeout')); });
+        });
+        if (version && version.webSocketDebuggerUrl) {
+          return version.webSocketDebuggerUrl;
+        }
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 400));
+    }
+    return null;
+  }
+
   async _waitForCdpTarget(port, timeoutMs = 20000) {
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {
@@ -464,14 +644,120 @@ class YTMDevtoolsAuthService {
     return null;
   }
 
-  _connectAndPollCookies(wsUrl, port, service = 'youtube') {
+  _evaluateCdpAuthState(cookies, pageUrls, service) {
+    const normalizedUrls = (Array.isArray(pageUrls) ? pageUrls : []).map((u) => String(u || '').toLowerCase());
+    if (service === 'spotify') {
+      const spCookies = cookies.filter((c) => {
+        const h = this._extractCookieHost(c);
+        return h === 'spotify.com' || h.endsWith('.spotify.com');
+      });
+      const hasSpDc = spCookies.some((c) => c.name === 'sp_dc' && c.value);
+      const onSpotifyHome = normalizedUrls.some((u) => /^https:\/\/open\.spotify\.com(\/|$|\?)/i.test(u));
+      const inSpotifyOAuth = normalizedUrls.some((u) =>
+        u.includes('accounts.spotify.') || u.includes('accounts.google.') || u.includes('challenge.spotify.')
+      );
+      return {
+        authenticated: hasSpDc && onSpotifyHome && !inSpotifyOAuth,
+        hasPartialAuth: hasSpDc,
+        onServiceHome: onSpotifyHome,
+        inLoginFlow: inSpotifyOAuth,
+        needsYoutubeRedirect: false
+      };
+    }
+
+    const ytCookies = cookies.filter((c) => {
+      const h = this._extractCookieHost(c);
+      return h === 'youtube.com' || h.endsWith('.youtube.com');
+    });
+    const googleCookies = cookies.filter((c) => {
+      const h = this._extractCookieHost(c);
+      return h === 'google.com' || h.endsWith('.google.com');
+    });
+    const hasGoogleAuth =
+      googleCookies.some((c) => c.name === '__Secure-3PAPISID' && c.value) ||
+      googleCookies.some((c) => c.name === '__Secure-1PAPISID' && c.value) ||
+      (googleCookies.some((c) => c.name === 'SAPISID' && c.value) && googleCookies.some((c) => c.name === 'SID' && c.value));
+    const hasYoutubeAuth =
+      ytCookies.some((c) => c.name === 'LOGIN_INFO' && c.value) &&
+      ytCookies.some((c) => (c.name === 'SAPISID' || c.name === '__Secure-3PAPISID' || c.name === '__Secure-1PAPISID') && c.value);
+    const onYoutubeHome = normalizedUrls.some((u) =>
+      /^https:\/\/(music|www)\.youtube\.com(\/|$|\?)/i.test(u) && !u.includes('/accounts/') && !u.includes('/signin')
+    );
+    const inLoginFlow = normalizedUrls.some((u) =>
+      u === 'about:blank' ||
+      u.includes('accounts.google.') ||
+      u.includes('accounts.youtube.') ||
+      u.includes('consent.google.') ||
+      u.includes('gds.google.')
+    );
+    const idleOnGoogleAccount = normalizedUrls.some((u) =>
+      /^https:\/\/(myaccount|www)\.google\.com(\/|$|\?)/i.test(u)
+    );
+    return {
+      authenticated: hasYoutubeAuth && onYoutubeHome,
+      hasPartialAuth: hasGoogleAuth || hasYoutubeAuth,
+      onServiceHome: onYoutubeHome,
+      inLoginFlow,
+      needsYoutubeRedirect: (hasGoogleAuth || hasYoutubeAuth) && !onYoutubeHome && !inLoginFlow && idleOnGoogleAccount
+    };
+  }
+
+  _connectAndPollCookies(wsUrl, port, service = 'youtube', browserChild = null, options = {}) {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       this.activeWs = ws;
-      let msgId = 1;
+      const isBrowserWs = options.isBrowserWs !== false;
+      const seedCookies = Array.isArray(options.seedCookies) ? options.seedCookies : [];
+      const navigateAfterSeedUrl = String(options.navigateAfterSeedUrl || '');
+      let msgId = 1000;
       let isResolved = false;
+      let isFinalizing = false;
+      let settleTimer = null;
+      let safetyTimer = null;
+      let latestTargets = [];
+      let latestCookies = [];
+      let redirectNudged = false;
+      let idleGoogleTicks = 0;
+
+      const sendCdp = (method, params = {}, explicitId = null, sessionId = null) => {
+        if (ws.readyState !== WebSocket.OPEN) return null;
+        const id = explicitId || msgId++;
+        const payload = { id, method, params };
+        if (sessionId) payload.sessionId = sessionId;
+        ws.send(JSON.stringify(payload));
+        return id;
+      };
+
+      const pendingNavigate = new Map();
+      let seedCommandId = null;
+
+      const navigatePageTarget = (targetUrl) => {
+        if (!targetUrl || ws.readyState !== WebSocket.OPEN) return;
+        const page = latestTargets.find((t) => t.type === 'page' && t.targetId);
+        if (isBrowserWs && page) {
+          const attachId = sendCdp('Target.attachToTarget', { targetId: page.targetId, flatten: true });
+          pendingNavigate.set(attachId, targetUrl);
+        } else if (!isBrowserWs) {
+          sendCdp('Page.navigate', { url: targetUrl });
+        }
+      };
+
+      const onChildExit = () => {
+        if (!isResolved && !isFinalizing) {
+          isResolved = true;
+          cleanup();
+          const err = new Error('Sign-in browser popup was closed before completing login.');
+          err.userClosed = true;
+          reject(err);
+        }
+      };
 
       const cleanup = () => {
+        if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+        if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+        if (browserChild) {
+          browserChild.removeListener('exit', onChildExit);
+        }
         if (this.activePollInterval) {
           clearInterval(this.activePollInterval);
           this.activePollInterval = null;
@@ -484,60 +770,128 @@ class YTMDevtoolsAuthService {
         }
       };
 
-      ws.on('open', () => {
-        console.log(`[CDP-Auth] WebSocket connected for ${service}:`, wsUrl);
-        // Enable Network agent
-        ws.send(JSON.stringify({ id: msgId++, method: 'Network.enable' }));
+      if (browserChild) {
+        browserChild.once('exit', onChildExit);
+      }
 
-        // Poll Network.getAllCookies every 1200ms
-        this.activePollInterval = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ id: 100, method: 'Network.getAllCookies' }));
-          }
-        }, 1200);
+      const pollOnce = () => {
+        if (ws.readyState !== WebSocket.OPEN || isResolved) return;
+        if (isBrowserWs) {
+          sendCdp('Target.getTargets', {}, 101);
+        } else {
+          sendCdp('Runtime.evaluate', { expression: 'window.location.href' }, 102);
+        }
+        sendCdp('Storage.getCookies', {}, 100);
+        if (!isBrowserWs) {
+          sendCdp('Network.getAllCookies', {}, 103);
+        }
+      };
+
+      const finalizeWithCookies = async (cookiesToApply) => {
+        if (isResolved) return;
+        isResolved = true;
+        try {
+          this._notify('status', {
+            service,
+            state: 'syncing',
+            message: 'Sign-in detected! Syncing session cookies…'
+          });
+          const result = await this._injectCdpCookies(cookiesToApply, service);
+          cleanup();
+          this._notify('status', {
+            service,
+            state: 'complete',
+            count: result.count,
+            message: '✓ Sign-in complete! Session applied.'
+          });
+          resolve(result);
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+
+      ws.on('open', () => {
+        console.log(`[CDP-Auth] WebSocket connected for ${service} (browserWs=${isBrowserWs}):`, wsUrl);
+        if (!isBrowserWs) {
+          sendCdp('Network.enable');
+          sendCdp('Page.enable');
+        }
+        if (seedCookies.length > 0 && navigateAfterSeedUrl) {
+          seedCommandId = sendCdp('Storage.setCookies', { cookies: seedCookies });
+          if (isBrowserWs) sendCdp('Target.getTargets', {}, 101);
+        }
+        pollOnce();
+        this.activePollInterval = setInterval(pollOnce, 800);
       });
 
       ws.on('message', async (data) => {
         try {
           const msg = JSON.parse(data.toString());
-          if (msg.id === 100 && msg.result && Array.isArray(msg.result.cookies)) {
-            const cookies = msg.result.cookies;
-            let isAuthenticated = false;
+          if (seedCommandId && msg.id === seedCommandId && navigateAfterSeedUrl) {
+            seedCommandId = null;
+            setTimeout(() => navigatePageTarget(navigateAfterSeedUrl), 120);
+          }
 
-            if (service === 'spotify') {
-              const hasSpDc = cookies.some(c => c.name === 'sp_dc');
-              const hasSpKey = cookies.some(c => c.name === 'sp_key');
-              const hasSpT = cookies.some(c => c.name === 'sp_t');
-              isAuthenticated = hasSpDc || (hasSpKey && hasSpT);
+          if (pendingNavigate.has(msg.id)) {
+            const targetUrl = pendingNavigate.get(msg.id);
+            pendingNavigate.delete(msg.id);
+            if (msg.result?.sessionId) {
+              sendCdp('Page.navigate', { url: targetUrl }, null, msg.result.sessionId);
+            }
+          }
+
+          if (msg.id === 101 && Array.isArray(msg.result?.targetInfos)) {
+            latestTargets = msg.result.targetInfos;
+            if (seedCookies.length > 0 && navigateAfterSeedUrl && !seedCommandId) {
+              const page = latestTargets.find((t) => t.type === 'page' && t.url === 'about:blank');
+              if (page) navigatePageTarget(navigateAfterSeedUrl);
+            }
+          } else if (msg.id === 102 && typeof msg.result?.result?.value === 'string') {
+            latestTargets = [{ type: 'page', url: msg.result.result.value }];
+          }
+
+          if ((msg.id === 100 || msg.id === 103) && Array.isArray(msg.result?.cookies)) {
+            latestCookies = msg.result.cookies;
+            if (isResolved || isFinalizing) return;
+
+            const pageUrls = latestTargets.filter((t) => t.type === 'page').map((t) => t.url);
+            const state = this._evaluateCdpAuthState(latestCookies, pageUrls, service);
+
+            if (state.needsYoutubeRedirect && !redirectNudged) {
+              idleGoogleTicks++;
+              if (idleGoogleTicks >= 2) {
+                redirectNudged = true;
+                this._notify('status', {
+                  service,
+                  state: 'waiting_login',
+                  message: 'Completing Google-to-YouTube Music verification…'
+                });
+                navigatePageTarget('https://music.youtube.com/');
+              }
             } else {
-              // YouTube Music
-              const hasSecure3PAPISID = cookies.some(c => c.name === '__Secure-3PAPISID');
-              const hasLoginInfo = cookies.some(c => c.name === 'LOGIN_INFO');
-              const hasSapisid = cookies.some(c => c.name === 'SAPISID');
-              const hasSid = cookies.some(c => c.name === 'SID');
-              isAuthenticated = hasSecure3PAPISID || hasLoginInfo || (hasSapisid && hasSid);
+              idleGoogleTicks = 0;
             }
 
-            if (isAuthenticated && !isResolved) {
-              isResolved = true;
+            if (state.authenticated && !isFinalizing && !isResolved) {
+              isFinalizing = true;
               this._notify('status', {
                 service,
                 state: 'syncing',
-                message: `Authentication detected! Applying session...`
+                message: 'Completing account handoff into Brave Music…'
               });
-
-              const result = await this._injectCdpCookies(cookies, service);
-              cleanup();
-
-              this._notify('status', {
-                service,
-                state: 'complete',
-                count: result.count,
-                message: `✓ Sign-in complete! Session applied.`
-              });
-
-              resolve(result);
+              settleTimer = setTimeout(() => {
+                if (!isResolved && ws.readyState === WebSocket.OPEN) {
+                  sendCdp('Storage.getCookies', {}, 199);
+                } else if (!isResolved) {
+                  finalizeWithCookies(latestCookies);
+                }
+              }, 1100);
             }
+          }
+
+          if (msg.id === 199 && Array.isArray(msg.result?.cookies) && isFinalizing && !isResolved) {
+            await finalizeWithCookies(msg.result.cookies);
           }
         } catch (e) {
           console.warn('[CDP-Auth] Error processing WebSocket message:', e.message);
@@ -547,13 +901,14 @@ class YTMDevtoolsAuthService {
       ws.on('error', (err) => {
         console.warn('[CDP-Auth] WebSocket error:', err.message);
         if (!isResolved) {
+          isResolved = true;
           cleanup();
           reject(err);
         }
       });
 
       // 5-minute safety timeout
-      setTimeout(() => {
+      safetyTimer = setTimeout(() => {
         if (!isResolved) {
           isResolved = true;
           cleanup();
@@ -643,12 +998,23 @@ class YTMDevtoolsAuthService {
     const partitions = [];
     if (session) {
       partitions.push(session.fromPartition(SHARED_PARTITION));
-      if (session.defaultSession) partitions.push(session.defaultSession);
+    }
+
+    // Drop third-party cross-site partitioned cookies and order partitioned cookies before first-party cookies
+    // so first-party .google.com / .youtube.com / .spotify.com cookies are never overwritten.
+    const orderedCookies = relevantCookies
+      .filter((c) => !(c.partitionKey && c.partitionKey.hasCrossSiteAncestor))
+      .sort((a, b) => Number(Boolean(b.partitionKey)) - Number(Boolean(a.partitionKey)));
+
+    const dedupedMap = new Map();
+    for (const c of orderedCookies) {
+      const key = `${(c.domain || '').toLowerCase()}|${c.name}|${c.path || '/'}`;
+      dedupedMap.set(key, c);
     }
 
     let injectedCount = 0;
 
-    for (const c of relevantCookies) {
+    for (const c of dedupedMap.values()) {
       const rawDomain = (c.domain || '').toLowerCase();
       const hostFromUrl = this._extractCookieHost(c);
       const domainCookieRoots = ['youtube.com', 'google.com', 'googleusercontent.com', 'gstatic.com', 'spotify.com', 'spotifycdn.com', 'scdn.co'];
@@ -721,6 +1087,15 @@ class YTMDevtoolsAuthService {
       try {
         if (typeof s.cookies.flushStore === 'function') {
           await s.cookies.flushStore();
+        }
+        if (typeof s.clearCache === 'function') {
+          await s.clearCache().catch(() => {});
+        }
+        if (typeof s.clearStorageData === 'function') {
+          await s.clearStorageData({
+            origin: isSpotify ? 'https://open.spotify.com' : 'https://music.youtube.com',
+            storages: ['serviceworkers']
+          }).catch(() => {});
         }
       } catch (e) {}
     }
@@ -925,17 +1300,11 @@ class YTMDevtoolsAuthService {
     } catch (e) {}
 
     const savedAccounts = this.getSavedAccounts();
-    if (!hasYtm && savedAccounts.youtube?.authenticated && fs.existsSync(this.ytmSessionPath)) {
-      hasYtm = true;
-    }
-    if (!hasSpotify && savedAccounts.spotify?.authenticated && fs.existsSync(this.spotifySessionPath)) {
-      hasSpotify = true;
-    }
 
     return {
-      youtube: { authenticated: hasYtm, account: savedAccounts.youtube },
-      ytmusic: { authenticated: hasYtm, account: savedAccounts.youtube },
-      spotify: { authenticated: hasSpotify, account: savedAccounts.spotify }
+      youtube: { authenticated: hasYtm, account: hasYtm ? savedAccounts.youtube : { authenticated: false } },
+      ytmusic: { authenticated: hasYtm, account: hasYtm ? savedAccounts.youtube : { authenticated: false } },
+      spotify: { authenticated: hasSpotify, account: hasSpotify ? savedAccounts.spotify : { authenticated: false } }
     };
   }
 
@@ -946,6 +1315,7 @@ class YTMDevtoolsAuthService {
     if (service === 'youtube' || service === 'ytmusic' || service === 'all') {
       try {
         if (fs.existsSync(this.ytmSessionPath)) fs.unlinkSync(this.ytmSessionPath);
+        this._clearProfileCookies(this.ytmProfileDir);
         this.removeUserAccount('youtube');
         if (s) {
           const cookies = await s.cookies.get({});
@@ -963,6 +1333,7 @@ class YTMDevtoolsAuthService {
     if (service === 'spotify' || service === 'all') {
       try {
         if (fs.existsSync(this.spotifySessionPath)) fs.unlinkSync(this.spotifySessionPath);
+        this._clearProfileCookies(this.spotifyProfileDir);
         this.removeUserAccount('spotify');
         if (s) {
           const cookies = await s.cookies.get({});

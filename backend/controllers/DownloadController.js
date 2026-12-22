@@ -1,12 +1,15 @@
 const downloadService = require('../services/DownloadService');
 
 class DownloadController {
-  async startDownload(event, { url, isPlaylist, playlistName, format, audioBitrate, trackMetadata }, appWindow) {
+  async startDownload(event, { url, isPlaylist, playlistName, format, audioBitrate, trackMetadata, collectionTracks }, appWindow) {
     if (!url || typeof url !== 'string' || !url.trim()) {
       return { success: false, error: 'Valid URL is required' };
     }
 
     const senderWebContents = event.sender;
+    const safeCollectionTracks = Array.isArray(collectionTracks)
+      ? collectionTracks.slice(0, 500).map((t) => this.normalizeTrackMetadata(t)).filter(Boolean)
+      : [];
 
     return downloadService.startDownload({
       url: url.trim(),
@@ -15,6 +18,7 @@ class DownloadController {
       format: format || 'audio-mp3',
       audioBitrate,
       trackMetadata: this.normalizeTrackMetadata(trackMetadata),
+      collectionTracks: safeCollectionTracks,
       onProgress: (progressData) => {
         if (!senderWebContents.isDestroyed()) {
           senderWebContents.send('download-progress', progressData);

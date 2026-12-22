@@ -123,8 +123,8 @@
       </button>
 
       <button class="icon-action-btn btn-browser-settings" id="btn-browser-settings"
-        title="Browser Settings, Permissions &amp; Drivers" aria-label="Browser Settings and Permissions"
-        aria-haspopup="true" aria-expanded="false" aria-controls="browser-settings-popover">
+        title="Tab Permissions &amp; Site Controls" aria-label="Tab Permissions and Site Controls"
+        aria-haspopup="dialog" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round">
           <line x1="4" y1="21" x2="4" y2="14"></line>
@@ -188,40 +188,56 @@
     <section class="view-panel" id="panel-downloads-view">
       <div class="downloads-container">
 
-        <!-- Top Hero Toolbar -->
-        <div class="downloads-hero">
+        <!-- Downloads Header -->
+        <div class="downloads-hero dl-material-hero">
           <div class="hero-left">
-            <h1 class="hero-title">Offline Music Library</h1>
-            <p class="hero-subtitle">High-fidelity offline music playback and streaming engine</p>
+            <h1 class="hero-title">Downloads</h1>
+            <div class="dl-meta-row">
+              <span class="hero-subtitle" id="dl-summary-line">0 files · 0.0 MB</span>
+              <span class="dl-meta-sep" aria-hidden="true">·</span>
+              <button type="button" class="dl-path-chip" id="btn-dl-path-chip" title="Click to open download folder">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                <span id="dl-folder-path">~/.local/share/brave-music/downloads</span>
+              </button>
+            </div>
           </div>
 
-          <div class="hero-right">
-            <button class="ghost-btn" id="btn-create-playlist" title="Create Custom Playlist">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <div class="hero-right dl-toolbar-actions">
+            <button class="ghost-btn" id="btn-sync-folder" title="Rescan download folder for added or deleted files">
+              <svg class="sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              <span>Sync Folder</span>
+            </button>
+            <button class="ghost-btn" id="btn-create-playlist" title="Create Playlist">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
               </svg>
               <span>New Playlist</span>
             </button>
-            <button class="ghost-btn" id="btn-import-music" title="Add Music from Local Files to Library">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <button class="ghost-btn" id="btn-import-music" title="Import local audio or video files">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M9 18V5l12-2v13"></path>
                 <circle cx="6" cy="18" r="3"></circle>
                 <circle cx="18" cy="16" r="3"></circle>
               </svg>
-              <span>Add from Files</span>
+              <span>Import Files</span>
             </button>
-            <div class="folder-action-cluster" style="display: inline-flex; align-items: center; gap: 4px;">
-              <button class="ghost-btn" id="btn-open-folder" title="Open Downloads in File Manager">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <div class="folder-action-cluster">
+              <button class="ghost-btn" id="btn-open-folder" title="Open downloads folder in file manager">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                 </svg>
                 <span>Open Folder</span>
               </button>
               <button class="ghost-btn icon-only-btn folder-settings-btn" id="btn-folder-settings"
-                title="Customize Download Folder Location"
-                style="width: 36px; height: 36px; padding: 0; justify-content: center;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                title="Change download folder location" aria-label="Change download folder location">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <circle cx="12" cy="12" r="3"></circle>
                   <path
                     d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
@@ -232,7 +248,7 @@
           </div>
         </div>
 
-        <!-- Inline Quick Download Bar -->
+        <!-- Quick Download Command Bar -->
         <div class="download-bar-card">
           <div class="input-group">
             <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -240,8 +256,9 @@
               <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
               <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
             </svg>
-            <input type="text" id="input-download-url" placeholder="Paste YouTube / Spotify track or playlist URL…"
+            <input type="text" id="input-download-url" placeholder="Paste YouTube Music or Spotify track / playlist URL…"
               autocomplete="off" spellcheck="false">
+            <span class="dl-url-chip" id="dl-url-chip" hidden style="display: none;">YT Track</span>
           </div>
 
           <!-- Format Selector (Audio MP3 / FLAC / M4A / Video MP4) -->
@@ -533,9 +550,8 @@
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
             </div>
-            <h3 class="empty-heading">No Downloaded Music Yet</h3>
-            <p class="empty-desc">Paste any YouTube Music or Spotify song or playlist link above to start building your
-              offline library.</p>
+            <h3 class="empty-heading">No downloads yet</h3>
+            <p class="empty-desc">Paste a YouTube Music or Spotify link above, or click the floating download button while playing.</p>
           </div>
         </div>
 

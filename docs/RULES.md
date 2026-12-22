@@ -16,7 +16,7 @@ Every contributor and core developer must adhere strictly to these non-negotiabl
 1. **Design System Adherence**: All visual modifications, UI layouts, components, and styling must comply with `DESIGN-GUIDE.md`. Ad-hoc stylesheets and inconsistent component structures will be rejected.
 2. **Security Integrity**: No code may disable Chromium sandboxing, bypass IPC isolation boundaries, or compromise Widevine DRM authentication. All changes must pass security reviews outlined in `SECURITY.md`.
 3. **No Unsanctioned Telemetry**: The platform does not track personal user data, listening history, or search queries. Contributors must never introduce analytics or external data harvesting scripts.
-4. **Clean Code and Maintainability**: All JavaScript, C++ engine hooks, and shell scripts must remain strictly documented, modular, and free of unnecessary bloat or unused dependencies.
+4. **Clean Code and Maintainability**: All JavaScript, Rust (`crates/brave-music-core`), and shell scripts must remain well-structured, modular, and free of unused dependencies.
 5. **No Ad-Bypass Exploits**: Brave Shields rules must rely on declarative blocking and cosmetic DOM filters. No intrusive, unstable, or malicious exploitation methods are permitted.
 
 ## 3. Organizational Code of Conduct

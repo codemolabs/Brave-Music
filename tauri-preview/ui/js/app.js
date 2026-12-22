@@ -1544,27 +1544,109 @@ document.addEventListener('DOMContentLoaded', () => {
     return { label: 'Collection', badgeClass: 'source-custom' };
   }
 
+  const dlUrlChip = document.getElementById('dl-url-chip');
+  const dlSummaryLine = document.getElementById('dl-summary-line');
+  const dlFolderPath = document.getElementById('dl-folder-path');
+  const btnDlPathChip = document.getElementById('btn-dl-path-chip');
+  const btnSyncFolder = document.getElementById('btn-sync-folder');
+
+  function classifyDownloadUrlInput(raw) {
+    const val = String(raw || '').trim();
+    if (!val) return null;
+    const lower = val.toLowerCase();
+    if (lower.includes('open.spotify.com/') || lower.startsWith('spotify:') || lower.includes('spotify.link/')) {
+      const isCol = /\/(playlist|album|artist|collection)\/|spotify:(playlist|album|artist):/i.test(lower);
+      return { label: isCol ? 'Spotify Playlist' : 'Spotify Track', isCollection: isCol };
+    }
+    if (lower.includes('youtube.com/') || lower.includes('youtu.be/')) {
+      const isPlaylistPage = lower.includes('/playlist?') && lower.includes('list=');
+      const isWatchPage = lower.includes('/watch?') && lower.includes('v=');
+      if (isPlaylistPage) return { label: 'YT Playlist', isCollection: true };
+      if (isWatchPage) return { label: 'YT Track', isCollection: false };
+      if (lower.includes('list=')) return { label: 'YT Playlist', isCollection: true };
+      return { label: 'YT Track', isCollection: false };
+    }
+    return null;
+  }
+
+  function updateUrlChip(val) {
+    if (!dlUrlChip) return;
+    const info = classifyDownloadUrlInput(val);
+    if (!info) {
+      dlUrlChip.hidden = true;
+      dlUrlChip.style.display = 'none';
+      return;
+    }
+    dlUrlChip.textContent = info.label;
+    dlUrlChip.hidden = false;
+    dlUrlChip.style.display = 'inline-flex';
+  }
+  updateUrlChip(inputDownloadUrl?.value || '');
+
+  function formatCompactBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0.0 MB';
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(n / 1024))} KB`;
+  }
+
+  async function refreshDownloadsInfo() {
+    if (!window.braveApi?.getDownloadsInfo) return;
+    try {
+      const info = await window.braveApi.getDownloadsInfo();
+      if (!info) return;
+      if (dlSummaryLine) {
+        const count = Number(info.trackCount ?? (state.library?.tracks || []).length);
+        dlSummaryLine.textContent = `${count} ${count === 1 ? 'file' : 'files'} · ${formatCompactBytes(info.totalSizeBytes)}`;
+      }
+      if (dlFolderPath && info.downloadsDir) {
+        dlFolderPath.textContent = info.downloadsDir.replace(/^\/home\/[^/]+/, '~');
+        dlFolderPath.title = info.downloadsDir;
+      }
+    } catch (_) {}
+  }
+
+  btnDlPathChip?.addEventListener('click', () => window.braveApi?.openDownloadsFolder?.());
+  btnSyncFolder?.addEventListener('click', async () => {
+    btnSyncFolder.classList.add('is-syncing');
+    try {
+      await loadLibrary();
+      await refreshDownloadsInfo();
+      showToast('Downloads folder synced');
+    } finally {
+      setTimeout(() => btnSyncFolder.classList.remove('is-syncing'), 450);
+    }
+  });
+
   toggleSong?.addEventListener('click', () => {
     state.downloadType = 'song';
     toggleSong.classList.add('active');
     togglePlaylist.classList.remove('active');
-    inputDownloadUrl.placeholder = 'Paste YouTube / Spotify song URL…';
+    inputDownloadUrl.placeholder = 'Paste YouTube Music or Spotify track URL…';
   });
 
   togglePlaylist?.addEventListener('click', () => {
     state.downloadType = 'playlist';
     togglePlaylist.classList.add('active');
     toggleSong.classList.remove('active');
-    inputDownloadUrl.placeholder = 'Paste YouTube / Spotify playlist or mix URL…';
+    inputDownloadUrl.placeholder = 'Paste YouTube Music or Spotify playlist URL…';
   });
 
   inputDownloadUrl?.addEventListener('input', () => {
     const val = inputDownloadUrl.value.trim();
-    if (isCollectionUrl(val) && state.downloadType !== 'playlist') {
-      state.downloadType = 'playlist';
-      togglePlaylist?.classList.add('active');
-      toggleSong?.classList.remove('active');
-      inputDownloadUrl.placeholder = 'Paste YouTube / Spotify playlist or mix URL…';
+    updateUrlChip(val);
+    const info = classifyDownloadUrlInput(val);
+    if (info) {
+      if (info.isCollection && state.downloadType !== 'playlist') {
+        state.downloadType = 'playlist';
+        togglePlaylist?.classList.add('active');
+        toggleSong?.classList.remove('active');
+      } else if (!info.isCollection && state.downloadType !== 'song' && val.includes('/watch?')) {
+        state.downloadType = 'song';
+        toggleSong?.classList.add('active');
+        togglePlaylist?.classList.remove('active');
+      }
     }
   });
 
@@ -1590,14 +1672,14 @@ document.addEventListener('DOMContentLoaded', () => {
     progressSpeed.textContent = isVideo ? 'Video Engine' : '320k MP3 Engine';
     if (progressStatusLabel) progressStatusLabel.style.color = '';
 
-    const isPlaylistUrl = isCollectionUrl(url);
-    const shouldDownloadAsPlaylist = state.downloadType === 'playlist' || isPlaylistUrl;
+    const urlInfo = classifyDownloadUrlInput(url);
+    const isPlaylistUrl = urlInfo ? urlInfo.isCollection : isCollectionUrl(url);
+    const shouldDownloadAsPlaylist = isPlaylistUrl || (state.downloadType === 'playlist' && !(urlInfo && !urlInfo.isCollection));
     if (isPlaylistUrl && state.downloadType !== 'playlist') {
       state.downloadType = 'playlist';
       if (togglePlaylist && toggleSong) {
         togglePlaylist.classList.add('active');
         toggleSong.classList.remove('active');
-        inputDownloadUrl.placeholder = 'Paste YouTube / Spotify playlist or mix URL…';
       }
     }
 
@@ -1627,8 +1709,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         showToast(shouldDownloadAsPlaylist
           ? `Downloaded ${countLabel} songs into "${result.playlist || 'Playlist'}" & library`
-          : (isVideo ? 'Music video downloaded to offline storage' : 'Song downloaded cleanly to offline storage'));
+          : (isVideo ? 'Video saved to Downloads' : 'Saved to Downloads'));
         inputDownloadUrl.value = '';
+        updateUrlChip('');
         await loadLibrary();
         setTimeout(() => {
           if (!currentActiveDownloadId && downloadProgressBox) {
@@ -1717,10 +1800,26 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Real-time backend library update event listener (no app reopening needed)
+  // Real-time backend library update event listener (handles disk deletions, imports & downloads live)
   if (window.braveApi?.onLibraryUpdated) {
     window.braveApi.onLibraryUpdated(async (data) => {
+      if (data?.status === 'disk_synced' && Array.isArray(data.removedIds) && state.player.currentTrack) {
+        if (data.removedIds.includes(state.player.currentTrack.id) && !state.player.currentTrack.isSpotifyBridge) {
+          runtimeAudio.pause();
+          runtimeAudio.src = '';
+          state.player.currentTrack = null;
+          state.player.isPlaying = false;
+          playerTitle.textContent = 'Select a track to play';
+          playerArtist.textContent = 'Offline Library';
+          playerArtImg.src = EMPTY_MUSIC_THUMBNAIL;
+          if (playerWaves) playerWaves.style.display = 'none';
+          playerPlayIcon.style.display = 'block';
+          playerPauseIcon.style.display = 'none';
+          showToast('Track removed (file deleted from disk)');
+        }
+      }
       await loadLibrary();
+      refreshDownloadsInfo();
       if (activeDetailPlaylist) {
         if (!state.library.playlists || !state.library.playlists[activeDetailPlaylist]) {
           closePlaylistDetail();
@@ -1731,6 +1830,30 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
       }
+    });
+  }
+
+  // Auto-reconcile downloads folder whenever window regains focus or tab becomes visible
+  window.addEventListener('focus', () => {
+    if (state.currentTab === 'downloads-view') {
+      loadLibrary();
+      refreshDownloadsInfo();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.currentTab === 'downloads-view') {
+      loadLibrary();
+      refreshDownloadsInfo();
+    }
+  });
+
+  // Navigate to Downloads tab when triggered from provider Download Float
+  if (window.braveApi?.onNavigateToDownloads) {
+    window.braveApi.onNavigateToDownloads(() => {
+      const dlTabBtn = document.getElementById('tab-downloads');
+      if (dlTabBtn) dlTabBtn.click();
+      loadLibrary();
+      refreshDownloadsInfo();
     });
   }
 
@@ -4004,6 +4127,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       renderTracksTable();
       renderPlaylistsGrid();
+      refreshDownloadsInfo();
       updateSmartMixControls();
       if (state.currentTab === 'downloads-view') {
         loadRecommendations(false);
@@ -4033,12 +4157,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const visibleTracks = getSortedAndFilteredTracks();
     tracksTableBody.innerHTML = '';
 
+    const tracksTableContainer = tracksTableBody.closest('.tracks-table-container');
+    const playerBarEl = document.getElementById('runtime-player-bar');
+    if (playerBarEl) {
+      playerBarEl.classList.toggle('is-idle', !state.player.currentTrack);
+    }
+
     if (visibleTracks.length === 0) {
       emptyStateBox.style.display = 'flex';
+      if (tracksTableContainer) tracksTableContainer.classList.add('is-empty');
+      if (btnToggleSelectMode) btnToggleSelectMode.classList.add('is-disabled');
       return;
     }
 
     emptyStateBox.style.display = 'none';
+    if (tracksTableContainer) tracksTableContainer.classList.remove('is-empty');
+    if (btnToggleSelectMode) btnToggleSelectMode.classList.remove('is-disabled');
     const fragment = document.createDocumentFragment();
 
     visibleTracks.forEach((track, idx) => {
@@ -4113,7 +4247,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </td>
         <td class="col-artist" title="${escapeHtml(track.artist || 'Unknown Artist')}">${escapeHtml(track.artist || 'Unknown Artist')}</td>
         <td class="col-album${assignedPlaylists.length > 0 ? ' col-album-link' : ''}" title="${assignedPlaylists.length > 0 ? `Open collection: ${escapeHtml(assignedPlaylists[0])}` : escapeHtml(albumDisplay)}">${escapeHtml(albumDisplay)}</td>
-        <td class="col-duration" title="${escapeHtml(fmt.sizeLabel || '')}">${formatDuration(track.duration)}</td>
+        <td class="col-duration" title="${escapeHtml(fmt.sizeLabel || '')}">${Number(track.duration) > 0 ? formatDuration(track.duration) : '--:--'}</td>
         <td class="col-actions">
           <div class="row-actions-group">
             <button class="row-action-btn play-track-btn" title="Play directly in built-in runtime player">
@@ -4214,11 +4348,29 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       });
 
-      // Delete track
-      tr.querySelector('.delete-btn')?.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (confirm(`Remove "${track.title}" from downloaded offline music?`)) {
-          // If deleting currently playing track, stop player
+      // Delete track with inline 2-click confirm (non-blocking)
+      const deleteBtn = tr.querySelector('.delete-btn');
+      if (deleteBtn) {
+        const origHtml = deleteBtn.innerHTML;
+        let confirmTimer = null;
+        const resetConfirm = () => {
+          deleteBtn.classList.remove('confirming');
+          deleteBtn.innerHTML = origHtml;
+          clearTimeout(confirmTimer);
+          confirmTimer = null;
+        };
+        deleteBtn.addEventListener('mouseleave', () => {
+          if (deleteBtn.classList.contains('confirming')) resetConfirm();
+        });
+        deleteBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (!deleteBtn.classList.contains('confirming')) {
+            deleteBtn.classList.add('confirming');
+            deleteBtn.textContent = 'Delete?';
+            confirmTimer = setTimeout(resetConfirm, 3000);
+            return;
+          }
+          resetConfirm();
           if (state.player.currentTrack && state.player.currentTrack.id === track.id) {
             runtimeAudio.pause();
             runtimeAudio.src = '';
@@ -4231,12 +4383,16 @@ document.addEventListener('DOMContentLoaded', () => {
             playerPlayIcon.style.display = 'block';
             playerPauseIcon.style.display = 'none';
           }
-
           await window.braveApi?.deleteTrack(track.id);
-          showToast('Track deleted from offline storage');
+          showToast(`Removed "${track.title}"`);
           loadLibrary();
-        }
-      });
+        });
+      }
+
+      if (idx < 14) {
+        tr.classList.add('dl-row-enter');
+        tr.style.animationDelay = `${Math.min(idx * 16, 180)}ms`;
+      }
 
       fragment.appendChild(tr);
     });
@@ -4785,6 +4941,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function openBrowserSettingsPopover() {
+    if (window.braveApi?.togglePermissionsPopup) {
+      await window.braveApi.togglePermissionsPopup(undefined, state.currentTab);
+      return;
+    }
     if (!bsBackdrop) return;
     browserSettingsOpen = true;
     updateBrowserSettingsTabLabel();
@@ -4802,6 +4962,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function closeBrowserSettingsPopover() {
+    if (window.braveApi?.closePermissionsPopup) {
+      browserSettingsOpen = false;
+      btnBrowserSettings?.classList.remove('active');
+      btnBrowserSettings?.setAttribute('aria-expanded', 'false');
+      window.braveApi.closePermissionsPopup().catch(() => {});
+      return;
+    }
     if (!bsBackdrop) return;
     browserSettingsOpen = false;
     bsBackdrop.style.display = 'none';
@@ -4810,8 +4977,28 @@ document.addEventListener('DOMContentLoaded', () => {
     setModalOpenState(false);
   }
 
+  if (window.braveApi?.onPermissionsPopupState) {
+    window.braveApi.onPermissionsPopupState((payload) => {
+      browserSettingsOpen = Boolean(payload?.open);
+      btnBrowserSettings?.classList.toggle('active', browserSettingsOpen);
+      btnBrowserSettings?.setAttribute('aria-expanded', browserSettingsOpen ? 'true' : 'false');
+    });
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!browserSettingsOpen) return;
+    if (e.target.closest('#btn-browser-settings')) return;
+    if (window.braveApi?.closePermissionsPopup) {
+      closeBrowserSettingsPopover();
+    }
+  });
+
   btnBrowserSettings?.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (window.braveApi?.togglePermissionsPopup) {
+      window.braveApi.togglePermissionsPopup(undefined, state.currentTab).catch(() => {});
+      return;
+    }
     if (browserSettingsOpen) {
       closeBrowserSettingsPopover();
     } else {
@@ -4918,6 +5105,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (window.braveApi?.onPermissionPrompt) {
     window.braveApi.onPermissionPrompt((payload) => {
       if (!payload || !payload.id) return;
+      if (window.braveApi?.togglePermissionsPopup) {
+        // Native top-layer permissions-popover handles the prompt inline without hiding the active webview.
+        return;
+      }
       activePermissionPrompt = payload;
       if (permPromptOrigin) permPromptOrigin.textContent = payload.origin || 'Website';
       if (permPromptTitle) permPromptTitle.textContent = `${payload.label || 'Site Permission'} Requested`;

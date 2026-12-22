@@ -13,6 +13,7 @@ const mprisService = require('./services/MprisService');
 const adBlockService = require('./services/AdBlockService');
 const downloadController = require('./controllers/DownloadController');
 const libraryController = require('./controllers/LibraryController');
+const libraryService = require('./services/LibraryService');
 const mediaController = require('./controllers/MediaController');
 const shieldsController = require('./controllers/ShieldsController');
 const authController = require('./controllers/AuthController');
@@ -59,10 +60,19 @@ class Backend {
       console.warn('[Backend] Partition attachment warning:', e.message);
     }
 
-    // 3. Broadcast shield counter updates to main window
+    // 3. Broadcast shield counter & background library sync updates to main window
     adBlockService.onUpdate((data) => {
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.mainWindow.webContents.send('shield-update', data);
+      }
+    });
+
+    libraryService.onChange((snapshot) => {
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.webContents.send('library-updated', {
+          ...snapshot,
+          mediaServerPort: streamServer.getPort()
+        });
       }
     });
 
@@ -88,6 +98,7 @@ class Backend {
 
     // Library & Storage
     ipcMain.handle('get-library', () => libraryController.getLibrary());
+    ipcMain.handle('get-downloads-info', () => libraryController.getDownloadsInfo());
     ipcMain.handle('delete-track', (event, trackId) => libraryController.deleteTrack(event, trackId));
     ipcMain.handle('delete-tracks', (event, trackIds) => libraryController.deleteTracks(event, trackIds));
     ipcMain.handle('create-playlist', (event, payload) => libraryController.createPlaylist(event, payload));
@@ -149,6 +160,7 @@ class Backend {
   }
 
   shutdown() {
+    libraryService.stopFolderWatcher();
     streamServer.stop();
     musikcubeService.stop();
     mprisService.stop();

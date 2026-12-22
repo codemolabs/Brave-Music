@@ -32,6 +32,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // DOM Elements - Header & Navigation
   const tabs = document.querySelectorAll('.nav-tab');
+  const tabDownloads = document.getElementById('tab-downloads');
+  const downloadsActivityBadge = document.getElementById('downloads-activity-badge');
   const viewPanels = document.querySelectorAll('.view-panel');
   const shieldCountLabel = document.getElementById('shield-count-label');
   const libraryCountBadge = document.getElementById('library-count-badge');
@@ -50,11 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const selectDownloadFormat = document.getElementById('select-download-format');
   const btnOpenFolder = document.getElementById('btn-open-folder');
   const btnCreatePlaylist = document.getElementById('btn-create-playlist');
-  const downloadProgressBox = document.getElementById('download-progress-box');
-  const progressFillBar = document.getElementById('progress-fill-bar');
-  const progressPercentVal = document.getElementById('progress-percent-val');
-  const progressSpeed = document.getElementById('progress-speed');
-  const progressStatusLabel = document.getElementById('progress-status-label');
+  const activeDownloadsList = document.getElementById('active-downloads-list');
   const filterAllMusic = document.getElementById('filter-all-music');
   const filterPlaylists = document.getElementById('filter-playlists');
   const sortTracksSelect = document.getElementById('sort-tracks-select');
@@ -160,17 +158,116 @@ document.addEventListener('DOMContentLoaded', () => {
   // WINDOW CONTROLS & HEADER ACTIONS
   // ==========================================================================
 
+  const winMaxBtn = document.getElementById('win-max');
+  const appHeaderEl = document.getElementById('app-header') || document.querySelector('.app-header');
+
+  function applyWindowStateToUI(winState) {
+    if (!winState || typeof winState !== 'object') return;
+    document.body.classList.toggle('win-maximized', !!winState.maximized);
+    document.body.classList.toggle('win-fullscreen', !!winState.fullscreen);
+    document.body.classList.toggle('win-always-on-top', !!winState.alwaysOnTop);
+
+    if (winMaxBtn) {
+      const isMax = !!winState.maximized;
+      winMaxBtn.classList.toggle('is-maximized', isMax);
+      winMaxBtn.title = isMax ? 'Restore Down' : 'Maximize';
+      const maxIcon = winMaxBtn.querySelector('.icon-win-maximize');
+      const restoreIcon = winMaxBtn.querySelector('.icon-win-restore');
+      if (maxIcon) maxIcon.style.display = isMax ? 'none' : '';
+      if (restoreIcon) restoreIcon.style.display = isMax ? '' : 'none';
+    }
+  }
+
+  document.getElementById('win-menu')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const rect = e.currentTarget?.getBoundingClientRect?.();
+    if (rect) {
+      window.braveApi?.showWindowMenu?.(rect.right, rect.bottom + 4);
+    } else {
+      window.braveApi?.showWindowMenu?.();
+    }
+  });
+
   document.getElementById('win-min')?.addEventListener('click', () => {
     window.braveApi?.minimize();
   });
 
-  document.getElementById('win-max')?.addEventListener('click', () => {
+  winMaxBtn?.addEventListener('click', () => {
     window.braveApi?.maximize();
   });
 
   document.getElementById('win-close')?.addEventListener('click', () => {
     window.braveApi?.close();
   });
+
+  if (appHeaderEl) {
+    appHeaderEl.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, a, input, select, textarea, .nav-tab, .win-btn, .window-resize-handle')) return;
+      window.braveApi?.maximize?.();
+    });
+    appHeaderEl.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('button, a, input, select, textarea')) return;
+      e.preventDefault();
+      window.braveApi?.showWindowMenu?.(e.clientX, e.clientY);
+    });
+  }
+
+  // 8-direction perimeter resize handles via native bounds IPC (smooth across Ubuntu X11 & Wayland)
+  document.querySelectorAll('.window-resize-handle[data-resize-dir]').forEach((handle) => {
+    handle.addEventListener('mousedown', async (e) => {
+      if (e.button !== 0 || !window.braveApi?.getWindowBounds || !window.braveApi?.setWindowBounds) return;
+      const dir = handle.getAttribute('data-resize-dir');
+      if (!dir) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startBounds = await window.braveApi.getWindowBounds();
+      if (!startBounds) return;
+      const startX = e.screenX;
+      const startY = e.screenY;
+
+      const onMove = (ev) => {
+        const dx = ev.screenX - startX;
+        const dy = ev.screenY - startY;
+        const next = { ...startBounds };
+        if (dir.includes('e')) next.width = Math.max(760, startBounds.width + dx);
+        if (dir.includes('s')) next.height = Math.max(560, startBounds.height + dy);
+        if (dir.includes('w')) {
+          const nw = Math.max(760, startBounds.width - dx);
+          next.x = startBounds.x + (startBounds.width - nw);
+          next.width = nw;
+        }
+        if (dir.includes('n')) {
+          const nh = Math.max(560, startBounds.height - dy);
+          next.y = startBounds.y + (startBounds.height - nh);
+          next.height = nh;
+        }
+        window.braveApi.setWindowBounds(next);
+      };
+
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp, { once: true });
+    });
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F11') {
+      e.preventDefault();
+      window.braveApi?.toggleFullscreen?.().then(applyWindowStateToUI).catch(() => {});
+    } else if (e.altKey && e.key === 'F10') {
+      e.preventDefault();
+      window.braveApi?.maximize?.();
+    } else if (e.altKey && e.key === ' ') {
+      e.preventDefault();
+      window.braveApi?.showWindowMenu?.();
+    }
+  });
+
+  window.braveApi?.onWindowStateChanged?.(applyWindowStateToUI);
+  window.braveApi?.getWindowState?.().then(applyWindowStateToUI).catch(() => {});
 
   // ==========================================================================
   // IN-APP HISTORY & PAGE VIEW NAVIGATION (< BACK, > FORWARD)
@@ -302,8 +399,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  let lastAuthReloadAt = { youtube: 0, spotify: 0 };
+
   function refreshMusicTabsAfterSignIn(service, forceReload = false) {
     const normalized = service === 'spotify' ? 'spotify' : 'youtube';
+    const now = Date.now();
+    if (now - (lastAuthReloadAt[normalized] || 0) < 1200) {
+      return;
+    }
+    lastAuthReloadAt[normalized] = now;
     const webview = normalized === 'spotify' ? spotifyWebview : ytWebview;
     const expectedHost = normalized === 'spotify' ? 'open.spotify.com' : 'music.youtube.com';
     const homeUrl = normalized === 'spotify' ? 'https://open.spotify.com' : 'https://music.youtube.com';
@@ -334,11 +438,11 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => {
           inspectAndSaveWebviewUser(normalized);
           refreshAuthStatusUI();
-        }, 700);
+        }, 750);
       };
       try { webview.addEventListener?.('did-finish-load', onPostSignInLoad); } catch (e) {}
 
-      if (stuckOnAuthOrBlank) {
+      if (stuckOnAuthOrBlank || normalized === 'youtube') {
         try {
           if (typeof webview.loadURL === 'function') {
             webview.loadURL(homeUrl);
@@ -404,10 +508,9 @@ document.addEventListener('DOMContentLoaded', () => {
   async function openAboutModal() {
     if (aboutModal) {
       setModalOpenState(true);
-      // Dynamic avatar reload to ensure fresh GitHub profile picture
       const devAvatar = document.getElementById('about-dev-avatar');
-      if (devAvatar) {
-        devAvatar.src = `https://github.com/uzairshahidgithub.png?t=${Date.now()}`;
+      if (devAvatar && !devAvatar.getAttribute('src')) {
+        devAvatar.src = 'https://github.com/uzairshahidgithub.png';
       }
       try {
         if (window.braveApi?.getAppVersion) {
@@ -419,7 +522,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } catch (e) {}
       aboutModal.style.display = 'flex';
-      btnCloseAbout?.focus();
     }
   }
 
@@ -712,8 +814,6 @@ document.addEventListener('DOMContentLoaded', () => {
         btnAuthSync.title = isAnyAuth ? 'Sign In & Account (Connected)' : 'Sign In & Account';
       }
 
-      // Hide secondary button when host browser sync isn't available (e.g. strict Ubuntu Snap uses secure in-app window automatically)
-      const caps = status.capabilities || {};
       const showSecondary = Boolean(caps.hostSyncAvailable);
       if (btnYtmInAppSignin) btnYtmInAppSignin.style.display = showSecondary ? 'block' : 'none';
       if (btnSpotifyInAppSignin) btnSpotifyInAppSignin.style.display = showSecondary ? 'block' : 'none';
@@ -1244,15 +1344,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Intercepted webview login click handler (fallback notice if needed)
+  // Intercepted webview login click handler — shows clear sync state while external browser finishes Google login
   window.braveApi?.onAuthBrowserOpened?.((data) => {
-    const service = data?.service;
-    const targetTab = service === 'spotify' ? 'spotify' : 'ytm';
+    const svc = data?.service === 'spotify' ? 'spotify' : 'youtube';
+    const targetTab = svc === 'spotify' ? 'spotify' : 'ytm';
+    const cfg = getAuthUiConfig(svc);
+    cfg.tracker.state = 'loading';
+    if (cfg.btn) {
+      cfg.btn.disabled = true;
+      cfg.btn.classList.add('is-loading');
+    }
+    if (cfg.btnLabel) cfg.btnLabel.textContent = 'Completing Sign-In…';
+    if (cfg.cancelBtn) cfg.cancelBtn.style.display = 'inline-flex';
     openAuthSyncModal(targetTab);
-    if (targetTab === 'ytm' && ytmCdpStatus) {
-      ytmCdpStatus.className = 'login-live-feedback info';
-      ytmCdpStatus.style.display = 'flex';
-      ytmCdpStatus.textContent = 'Sign in using Brave Music’s secure Sign-In window above.';
+    if (cfg.statusEl) {
+      cfg.statusEl.className = 'login-live-feedback loading';
+      cfg.statusEl.style.display = 'flex';
+      cfg.statusEl.textContent = 'Finish Google Sign-In in the opened browser popup — Brave Music will sync automatically.';
     }
   });
 
@@ -1278,6 +1386,270 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================================================
   // TAB NAVIGATION
   // ==========================================================================
+
+  const activeDownloadIds = new Set();
+  const activeDownloadsMap = new Map();
+  const pendingSeedQueue = [];
+  const canceledPendingSeeds = new Set();
+  const seenCompletionIds = new Set();
+  let unseenAddedDownloads = 0;
+  let lastDlBadgeCount = 0;
+
+  function createOrUpdateDownloadCard(dlId, item) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(item.percent ?? 0))));
+    let card = activeDownloadsList.querySelector(`.active-download-card[data-download-id="${CSS.escape(dlId)}"]`);
+
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'active-download-card';
+      card.dataset.downloadId = dlId;
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'active-dl-thumb-wrap';
+      thumbWrap.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
+
+      const body = document.createElement('div');
+      body.className = 'active-dl-body';
+
+      const topRow = document.createElement('div');
+      topRow.className = 'active-dl-top';
+
+      const heading = document.createElement('div');
+      heading.className = 'active-dl-heading';
+
+      const badges = document.createElement('div');
+      badges.className = 'active-dl-badges';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'active-dl-title';
+
+      const subEl = document.createElement('div');
+      subEl.className = 'active-dl-sub';
+
+      heading.appendChild(badges);
+      heading.appendChild(titleEl);
+      heading.appendChild(subEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'active-dl-actions';
+
+      const speedEl = document.createElement('span');
+      speedEl.className = 'progress-metric';
+
+      const pctEl = document.createElement('span');
+      pctEl.className = 'progress-percent';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'active-dl-cancel-btn';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.title = 'Cancel download';
+      cancelBtn.addEventListener('click', () => cancelSingleDownload(card.dataset.downloadId));
+
+      actions.appendChild(speedEl);
+      actions.appendChild(pctEl);
+      actions.appendChild(cancelBtn);
+
+      topRow.appendChild(heading);
+      topRow.appendChild(actions);
+
+      const track = document.createElement('div');
+      track.className = 'progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'progress-fill';
+      track.appendChild(fill);
+
+      body.appendChild(topRow);
+      body.appendChild(track);
+      card.appendChild(thumbWrap);
+      card.appendChild(body);
+      activeDownloadsList.appendChild(card);
+    }
+
+    // Update existing card cleanly in-place (zero blink/re-mount flicker!)
+    const thumbWrap = card.querySelector('.active-dl-thumb-wrap');
+    const wantedThumb = item.thumbnail || '';
+    if (thumbWrap && thumbWrap.dataset.thumbUrl !== wantedThumb) {
+      thumbWrap.dataset.thumbUrl = wantedThumb;
+      if (wantedThumb) {
+        const img = document.createElement('img');
+        img.className = 'active-dl-thumb';
+        img.src = wantedThumb;
+        img.alt = '';
+        img.onerror = () => {
+          img.remove();
+          thumbWrap.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
+        };
+        thumbWrap.replaceChildren(img);
+      } else {
+        thumbWrap.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
+      }
+    }
+
+    const badges = card.querySelector('.active-dl-badges');
+    if (badges) {
+      badges.style.display = 'none';
+      if (badges.childNodes.length > 0) badges.replaceChildren();
+    }
+
+    const titleEl = card.querySelector('.active-dl-title');
+    if (titleEl) titleEl.textContent = item.title || item.playlistName || 'Preparing download…';
+
+    const subEl = card.querySelector('.active-dl-sub');
+    if (subEl) {
+      const subText = item.artist || (item.itemTotal > 1 && item.itemIndex ? `Track ${item.itemIndex} of ${item.itemTotal}` : '') || '';
+      subEl.textContent = subText;
+      subEl.style.display = subText ? 'block' : 'none';
+    }
+
+    const speedEl = card.querySelector('.progress-metric');
+    if (speedEl) {
+      const realSpeed = (item.speed && /\d+(\.\d+)?\s*(?:k|m|g|t)?i?b\/s/i.test(item.speed)) ? item.speed : '';
+      speedEl.textContent = realSpeed;
+      speedEl.style.display = realSpeed ? 'inline' : 'none';
+    }
+
+    const pctEl = card.querySelector('.progress-percent');
+    if (pctEl) {
+      pctEl.textContent = (item.itemTotal > 1 && item.itemIndex)
+        ? `${pct}% (${item.itemIndex}/${item.itemTotal})`
+        : `${pct}%`;
+    }
+
+    const cancelBtn = card.querySelector('.active-dl-cancel-btn');
+    if (cancelBtn) {
+      cancelBtn.style.display = (!item.complete && pct < 100) ? 'inline-flex' : 'none';
+    }
+
+    const fill = card.querySelector('.progress-fill');
+    if (fill) {
+      fill.style.width = `${pct}%`;
+    }
+  }
+
+  function renderActiveDownloadsList() {
+    if (!activeDownloadsList) return;
+    const entries = Array.from(activeDownloadsMap.entries());
+    if (entries.length === 0) {
+      activeDownloadsList.style.display = 'none';
+      activeDownloadsList.replaceChildren();
+      window.braveApi?.setTaskbarProgress(-1);
+      return;
+    }
+
+    activeDownloadsList.style.display = 'flex';
+    for (const existingEl of Array.from(activeDownloadsList.children)) {
+      const id = existingEl.dataset?.downloadId;
+      if (!id || !activeDownloadsMap.has(id)) {
+        existingEl.remove();
+      }
+    }
+
+    let pctSum = 0;
+    for (const [dlId, item] of entries) {
+      pctSum += Math.max(0, Math.min(100, Math.round(Number(item.percent ?? 0))));
+      createOrUpdateDownloadCard(dlId, item);
+    }
+
+    window.braveApi?.setTaskbarProgress(Math.max(0.02, (pctSum / entries.length) / 100));
+  }
+
+  async function cancelSingleDownload(dlId) {
+    if (!dlId) return;
+    if (String(dlId).startsWith('pending_')) {
+      canceledPendingSeeds.add(dlId);
+      const idx = pendingSeedQueue.findIndex((p) => p.pendingKey === dlId);
+      if (idx >= 0) pendingSeedQueue.splice(idx, 1);
+    } else if (window.braveApi?.cancelDownload) {
+      window.braveApi.cancelDownload(dlId).catch(() => {});
+    }
+    activeDownloadsMap.delete(dlId);
+    activeDownloadIds.delete(dlId);
+    renderActiveDownloadsList();
+    syncDownloadsIndicatorUI();
+  }
+
+  function registerPendingDownloadSeed({ pendingKey, url, title, artist, thumbnail, provider, isPlaylist }) {
+    activeDownloadsMap.set(pendingKey, {
+      downloadId: pendingKey,
+      url,
+      title: title || 'Preparing download…',
+      artist: artist || '',
+      thumbnail: thumbnail || '',
+      provider,
+      isPlaylist: Boolean(isPlaylist),
+      percent: 2,
+      speed: '',
+      status: '',
+      complete: false
+    });
+    pendingSeedQueue.push({ pendingKey, url, provider });
+    activeDownloadIds.add(pendingKey);
+    renderActiveDownloadsList();
+    syncDownloadsIndicatorUI();
+  }
+
+  function claimMatchingPendingSeed(realDlId, providerHint = '') {
+    if (pendingSeedQueue.length === 0) return null;
+    let idx = providerHint
+      ? pendingSeedQueue.findIndex((s) => s.provider === providerHint)
+      : 0;
+    if (idx < 0) idx = 0;
+    const [seed] = pendingSeedQueue.splice(idx, 1);
+    if (!seed) return null;
+    const existing = activeDownloadsMap.get(seed.pendingKey) || null;
+    activeDownloadsMap.delete(seed.pendingKey);
+    activeDownloadIds.delete(seed.pendingKey);
+    if (canceledPendingSeeds.has(seed.pendingKey)) {
+      canceledPendingSeeds.delete(seed.pendingKey);
+      window.braveApi?.cancelDownload?.(realDlId).catch(() => {});
+      return { canceledImmediately: true, existing };
+    }
+    return { canceledImmediately: false, existing };
+  }
+
+  function broadcastQueueStateToWebviews() {
+    const payload = JSON.stringify({
+      badgeCount: activeDownloadIds.size + unseenAddedDownloads,
+      activeCount: activeDownloadIds.size,
+      addedCount: unseenAddedDownloads
+    });
+    [ytWebview, spotifyWebview].forEach((wv) => {
+      try {
+        if (wv && typeof wv.executeJavaScript === 'function' && wv.getURL?.().startsWith('https://')) {
+          wv.executeJavaScript(`window.__braveFloatQueueState?.(${payload});`).catch(() => {});
+        }
+      } catch (_) {}
+    });
+  }
+
+  function syncDownloadsIndicatorUI() {
+    const activeCount = activeDownloadIds.size;
+    const totalIndicator = activeCount + unseenAddedDownloads;
+    const increased = totalIndicator > lastDlBadgeCount;
+    lastDlBadgeCount = totalIndicator;
+
+    if (tabDownloads) {
+      tabDownloads.classList.toggle('is-downloading', activeCount > 0);
+    }
+    if (downloadsActivityBadge) {
+      if (totalIndicator > 0) {
+        downloadsActivityBadge.textContent = String(totalIndicator);
+        downloadsActivityBadge.hidden = false;
+        downloadsActivityBadge.classList.toggle('is-active-dl', activeCount > 0);
+        if (increased) {
+          downloadsActivityBadge.classList.remove('badge-pop');
+          void downloadsActivityBadge.offsetWidth;
+          downloadsActivityBadge.classList.add('badge-pop');
+        }
+      } else {
+        downloadsActivityBadge.hidden = true;
+        downloadsActivityBadge.classList.remove('is-active-dl', 'badge-pop');
+        downloadsActivityBadge.textContent = '0';
+      }
+    }
+    broadcastQueueStateToWebviews();
+  }
 
   function switchTab(targetId) {
     state.currentTab = targetId;
@@ -1313,15 +1685,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (targetId === 'downloads-view') {
+      unseenAddedDownloads = 0;
+      syncDownloadsIndicatorUI();
       loadLibrary();
       document.body.classList.remove('stream-view-active');
     } else {
       document.body.classList.add('stream-view-active');
+      syncDownloadsIndicatorUI();
     }
 
     try {
       window.braveApi?.switchTab?.(targetId);
     } catch (e) {}
+
+    applyWebviewZoomAndAudio();
+    if (permBackdrop && permBackdrop.style.display !== 'none') {
+      updatePermHeaderForTab();
+    }
 
     if (typeof updateNavHistoryState === 'function') {
       updateNavHistoryState();
@@ -1349,12 +1729,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderShieldBadge(count, pulse = false) {
     if (!shieldCountLabel || typeof count !== 'number') return;
-    const labelText = `${count} ads blocked`;
     const textEl = shieldCountLabel.querySelector('.shield-count-text');
-    if (textEl) {
-      textEl.textContent = labelText;
+    const numEl = shieldCountLabel.querySelector('.shield-count-num');
+    const wordsEl = shieldCountLabel.querySelector('.shield-count-words');
+    const unitWord = count === 1 ? 'ad blocked' : 'ads blocked';
+    if (numEl) {
+      numEl.textContent = String(count);
+      if (wordsEl) wordsEl.textContent = unitWord;
+    } else if (textEl) {
+      textEl.textContent = `${count} ${unitWord}`;
     } else {
-      shieldCountLabel.textContent = labelText;
+      shieldCountLabel.textContent = `${count} ${unitWord}`;
     }
     shieldCountLabel.classList.add('is-active');
     if (pulse) {
@@ -1394,28 +1779,55 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Brave Shields Protection Active: ${currentText}`);
   });
 
-  // Handle download overlay actions from the provider webviews through the
-  // local app bridge. Only provider URLs from the matching webview are accepted.
+  // Handle download float & guest interaction actions from provider webviews
   [ytWebview, spotifyWebview].forEach((webview) => {
     if (!webview) return;
     webview.addEventListener('ipc-message', async (event) => {
       if (event.channel !== 'brave-music-provider-command') return;
       const message = event.args?.[0];
       const provider = webview.id === 'spotify-webview' ? 'spotify' : 'youtube';
-      const isCurrentProviderUrl = (value, isPlaylist) => {
+      const isAllowedMusicDownloadUrl = (value) => {
         try {
-          const url = new URL(String(value || ''));
+          const url = new URL(String(value || '').trim());
           if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
-          if (provider === 'spotify') {
-            return url.hostname === 'open.spotify.com'
-              && /^\/(?:intl-[a-z-]+\/)?(?:track|album|playlist)\/[A-Za-z0-9]+\/?$/.test(url.pathname)
-              && (isPlaylist ? /\/(?:album|playlist)\//.test(url.pathname) : /\/track\//.test(url.pathname));
+          const h = url.hostname.toLowerCase();
+          if (h === 'open.spotify.com') {
+            return /^\/(?:intl-[a-z-]+\/)?(?:track|episode|album|playlist|artist)\/[A-Za-z0-9]+\/?$/.test(url.pathname)
+              || /^\/search\/[^?#]+$/.test(url.pathname);
           }
-          if (!['music.youtube.com', 'www.youtube.com', 'youtube.com'].includes(url.hostname)) return false;
-          if (isPlaylist) return url.pathname === '/playlist' && /^[\w-]+$/.test(url.searchParams.get('list') || '');
-          return url.pathname === '/watch' && /^[\w-]{11}$/.test(url.searchParams.get('v') || '');
+          if (h === 'spotify.link' || h === 'spotify.app.link') return url.pathname.length > 1;
+          if (h === 'youtu.be') return /^\/[\w-]{11}(?:\/.*)?$/.test(url.pathname);
+          if (['music.youtube.com', 'www.youtube.com', 'youtube.com'].includes(h)) {
+            if (url.pathname === '/playlist') return /^[\w-]+$/.test(url.searchParams.get('list') || '');
+            if (url.pathname === '/watch') return /^[\w-]{11}$/.test(url.searchParams.get('v') || '');
+          }
+          return false;
         } catch (_) { return false; }
       };
+
+      if (message?.type === 'dismiss_popups') {
+        closePermissionsPopover?.();
+        return;
+      }
+      if (message?.type === 'open_downloads_tab') {
+        switchTab('downloads-view');
+        return;
+      }
+      if (message?.type === 'shield_blocked') {
+        window.braveApi?.recordAdBlocked?.(Number(message.count) || 1, provider === 'spotify' ? 'Spotify' : 'YouTube Music');
+        return;
+      }
+      if (message?.type === 'provider_cancel') {
+        const cid = message.downloadId;
+        if (cid) {
+          await cancelSingleDownload(cid);
+        } else if (pendingSeedQueue.length > 0) {
+          const latest = pendingSeedQueue[pendingSeedQueue.length - 1];
+          if (latest?.pendingKey) await cancelSingleDownload(latest.pendingKey);
+        }
+        return;
+      }
+
       const requestId = Number(message?.requestId);
       const sendResult = (result) => {
         try { webview.send('brave-music-provider-result', { ...result, requestId, type: message?.type }); } catch (_) {}
@@ -1423,19 +1835,72 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!Number.isSafeInteger(requestId) || requestId < 0) return;
       try {
         if (message.type === 'provider_formats') {
-          if (!isCurrentProviderUrl(message.url, false)) throw new Error('The current player link is invalid.');
+          if (!isAllowedMusicDownloadUrl(message.url)) throw new Error('The current player link is invalid.');
           const result = await window.braveApi.getProviderFormats({ url: message.url, provider });
           sendResult({ formats: Array.isArray(result?.formats) ? result.formats : [] });
         } else if (message.type === 'provider_download') {
-          if (!isCurrentProviderUrl(message.url, message.isPlaylist === true)) throw new Error('The current player link is invalid.');
-          const result = await window.braveApi.startDownload({
+          if (!isAllowedMusicDownloadUrl(message.url)) throw new Error('The current player link is invalid.');
+          const pendingKey = `pending_${requestId}`;
+          const meta = message.trackMetadata || {};
+          registerPendingDownloadSeed({
+            pendingKey,
             url: message.url,
-            isPlaylist: message.isPlaylist === true,
-            format: message.format,
-            audioBitrate: message.audioBitrate,
-            trackMetadata: message.trackMetadata
+            title: message.isPlaylist ? (message.playlistName || 'Preparing download…') : (meta.title || 'Preparing download…'),
+            artist: message.isPlaylist ? '' : (meta.artist || ''),
+            thumbnail: meta.thumbnail || '',
+            provider: provider === 'spotify' ? 'spotify' : 'youtube',
+            isPlaylist: message.isPlaylist === true
           });
-          sendResult({ success: result?.success === true, error: result?.error || null });
+          try {
+            const result = await window.braveApi.startDownload({
+              url: message.url,
+              isPlaylist: message.isPlaylist === true,
+              playlistName: message.playlistName || '',
+              format: message.format,
+              audioBitrate: message.audioBitrate,
+              trackMetadata: message.trackMetadata,
+              collectionTracks: Array.isArray(message.collectionTracks) ? message.collectionTracks : []
+            });
+            const pIdx = pendingSeedQueue.findIndex((s) => s.pendingKey === pendingKey);
+            if (pIdx >= 0) pendingSeedQueue.splice(pIdx, 1);
+            activeDownloadsMap.delete(pendingKey);
+            activeDownloadIds.delete(pendingKey);
+            const finalId = result?.downloadId || pendingKey;
+            activeDownloadsMap.delete(finalId);
+            activeDownloadIds.delete(finalId);
+            if (result?.success && !result?.canceled && !seenCompletionIds.has(finalId)) {
+              seenCompletionIds.add(finalId);
+              unseenAddedDownloads += Math.max(1, Number(result?.count) || 1);
+            }
+            renderActiveDownloadsList();
+            syncDownloadsIndicatorUI();
+            try {
+              const fallbackPayload = JSON.stringify({
+                downloadId: finalId,
+                percent: 100,
+                complete: true,
+                canceled: Boolean(result?.canceled),
+                error: (result?.success || result?.canceled) ? null : (result?.error || 'Download failed.'),
+                count: result?.count || 0,
+                trackSaved: result?.tracks?.[0] || null,
+                status: result?.canceled ? '' : (result?.success ? 'Saved to Downloads' : (result?.error || 'Download failed.'))
+              });
+              webview.executeJavaScript(`window.__braveFloatProgress?.(${fallbackPayload});`).catch(() => {});
+            } catch (_) {}
+            sendResult({
+              success: result?.success === true,
+              canceled: Boolean(result?.canceled),
+              error: result?.canceled ? null : (result?.error || null)
+            });
+          } catch (innerErr) {
+            const pIdx = pendingSeedQueue.findIndex((s) => s.pendingKey === pendingKey);
+            if (pIdx >= 0) pendingSeedQueue.splice(pIdx, 1);
+            activeDownloadsMap.delete(pendingKey);
+            activeDownloadIds.delete(pendingKey);
+            renderActiveDownloadsList();
+            syncDownloadsIndicatorUI();
+            throw innerErr;
+          }
         }
       } catch (error) {
         sendResult({ success: false, error: error?.message || 'Download request failed.' });
@@ -1477,10 +1942,12 @@ document.addEventListener('DOMContentLoaded', () => {
   ytWebview?.addEventListener('did-stop-loading', () => {
     inspectAndSaveWebviewUser('youtube');
     refreshAuthStatusUI();
+    setTimeout(broadcastQueueStateToWebviews, 350);
   });
   spotifyWebview?.addEventListener('did-stop-loading', () => {
     inspectAndSaveWebviewUser('spotify');
     refreshAuthStatusUI();
+    setTimeout(broadcastQueueStateToWebviews, 350);
   });
 
   // ==========================================================================
@@ -1535,27 +2002,114 @@ document.addEventListener('DOMContentLoaded', () => {
     return { label: 'Collection', badgeClass: 'source-custom' };
   }
 
+  const dlUrlChip = document.getElementById('dl-url-chip');
+  const dlSummaryLine = document.getElementById('dl-summary-line');
+  const dlFolderPath = document.getElementById('dl-folder-path');
+  const btnDlPathChip = document.getElementById('btn-dl-path-chip');
+  const btnSyncFolder = document.getElementById('btn-sync-folder');
+
+  function classifyDownloadUrlInput(raw) {
+    const val = String(raw || '').trim();
+    if (!val) return null;
+    const lower = val.toLowerCase();
+    if (lower.includes('open.spotify.com/') || lower.startsWith('spotify:') || lower.includes('spotify.link/')) {
+      const isCol = /\/(playlist|album|artist|collection)\/|spotify:(playlist|album|artist):/i.test(lower);
+      return { label: isCol ? 'Spotify Playlist' : 'Spotify Track', isCollection: isCol };
+    }
+    if (lower.includes('youtube.com/') || lower.includes('youtu.be/')) {
+      const isPlaylistPage = lower.includes('/playlist?') && lower.includes('list=');
+      const isWatchPage = lower.includes('/watch?') && lower.includes('v=');
+      if (isPlaylistPage) return { label: 'YT Playlist', isCollection: true };
+      if (isWatchPage) return { label: 'YT Track', isCollection: false };
+      if (lower.includes('list=')) return { label: 'YT Playlist', isCollection: true };
+      return { label: 'YT Track', isCollection: false };
+    }
+    return null;
+  }
+
+  function updateUrlChip(val) {
+    if (!dlUrlChip) return;
+    const info = classifyDownloadUrlInput(val);
+    if (!info) {
+      dlUrlChip.hidden = true;
+      dlUrlChip.style.display = 'none';
+      return;
+    }
+    dlUrlChip.textContent = info.label;
+    dlUrlChip.hidden = false;
+    dlUrlChip.style.display = 'inline-flex';
+  }
+  updateUrlChip(inputDownloadUrl?.value || '');
+
+  function formatCompactBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0.0 MB';
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(n / 1024))} KB`;
+  }
+
+  async function refreshDownloadsInfo() {
+    if (!window.braveApi?.getDownloadsInfo) return;
+    try {
+      const info = await window.braveApi.getDownloadsInfo();
+      if (!info) return;
+      if (dlSummaryLine) {
+        const count = Number(info.trackCount ?? (state.library?.tracks || []).length);
+        dlSummaryLine.textContent = `${count} ${count === 1 ? 'file' : 'files'} · ${formatCompactBytes(info.totalSizeBytes)}`;
+      }
+      if (dlFolderPath && info.downloadsDir) {
+        dlFolderPath.textContent = info.downloadsDir.replace(/^\/home\/[^/]+/, '~');
+        dlFolderPath.title = info.downloadsDir;
+      }
+    } catch (_) {}
+  }
+
+  btnDlPathChip?.addEventListener('click', () => window.braveApi?.openDownloadsFolder?.());
+  btnSyncFolder?.addEventListener('click', async () => {
+    btnSyncFolder.classList.add('is-syncing');
+    try {
+      await window.braveApi?.resyncLibrary?.();
+      await loadLibrary();
+      await refreshDownloadsInfo();
+      showToast('Downloads folder synced');
+    } finally {
+      setTimeout(() => btnSyncFolder.classList.remove('is-syncing'), 450);
+    }
+  });
+
   toggleSong?.addEventListener('click', () => {
     state.downloadType = 'song';
     toggleSong.classList.add('active');
     togglePlaylist.classList.remove('active');
-    inputDownloadUrl.placeholder = 'Paste YouTube / Spotify song URL…';
+    inputDownloadUrl.placeholder = 'Paste YouTube Music or Spotify track URL…';
   });
 
   togglePlaylist?.addEventListener('click', () => {
     state.downloadType = 'playlist';
     togglePlaylist.classList.add('active');
     toggleSong.classList.remove('active');
-    inputDownloadUrl.placeholder = 'Paste YouTube / Spotify playlist or mix URL…';
+    inputDownloadUrl.placeholder = 'Paste YouTube Music or Spotify playlist URL…';
   });
 
   inputDownloadUrl?.addEventListener('input', () => {
     const val = inputDownloadUrl.value.trim();
-    if (isCollectionUrl(val) && state.downloadType !== 'playlist') {
+    updateUrlChip(val);
+    const info = classifyDownloadUrlInput(val);
+    if (info) {
+      if (info.isCollection && state.downloadType !== 'playlist') {
+        state.downloadType = 'playlist';
+        togglePlaylist?.classList.add('active');
+        toggleSong?.classList.remove('active');
+      } else if (!info.isCollection && state.downloadType !== 'song' && val.includes('/watch?')) {
+        state.downloadType = 'song';
+        toggleSong?.classList.add('active');
+        togglePlaylist?.classList.remove('active');
+      }
+    } else if (isCollectionUrl(val) && state.downloadType !== 'playlist') {
       state.downloadType = 'playlist';
       togglePlaylist?.classList.add('active');
       toggleSong?.classList.remove('active');
-      inputDownloadUrl.placeholder = 'Paste YouTube / Spotify playlist or mix URL…';
     }
   });
 
@@ -1574,13 +2128,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const format = selectDownloadFormat ? selectDownloadFormat.value : 'audio-mp3';
     const isVideo = format.startsWith('video');
-
-    downloadProgressBox.style.display = 'flex';
-    progressFillBar.style.width = '4%';
-    progressPercentVal.textContent = '4%';
-    progressSpeed.textContent = isVideo ? 'Video Engine' : '320k MP3 Engine';
-    if (progressStatusLabel) progressStatusLabel.style.color = '';
-
     const isPlaylistUrl = isCollectionUrl(url);
     const shouldDownloadAsPlaylist = state.downloadType === 'playlist' || isPlaylistUrl;
     if (isPlaylistUrl && state.downloadType !== 'playlist') {
@@ -1592,126 +2139,171 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    progressStatusLabel.textContent = isVideo
-      ? (shouldDownloadAsPlaylist ? 'Resolving & downloading video playlist…' : 'Resolving & downloading music video…')
-      : (shouldDownloadAsPlaylist ? 'Fetching playlist/mix tracklist & cover art…' : 'Resolving high-quality audio stream…');
+    const isSpotifyLink = /spotify\.com|spotify\.link/i.test(url);
+    const provider = isSpotifyLink ? 'spotify' : 'youtube';
+    const pendingKey = `pending_bar_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
-    btnExecuteDownload.disabled = true;
+    registerPendingDownloadSeed({
+      pendingKey,
+      url,
+      title: 'Preparing download…',
+      artist: '',
+      thumbnail: '',
+      provider,
+      isPlaylist: shouldDownloadAsPlaylist
+    });
+
+    // Clear bar right away so the user can queue multiple simultaneous downloads immediately
+    inputDownloadUrl.value = '';
+    updateUrlChip('');
 
     try {
       const result = await window.braveApi.startDownload({
         url,
         isPlaylist: shouldDownloadAsPlaylist,
-        playlistName: '', // Let backend extract genuine playlist title & cover
+        playlistName: '',
         format
       });
 
-      if (result && result.success) {
-        currentActiveDownloadId = null;
-        if (progressFillBar) progressFillBar.style.width = '100%';
-        if (progressPercentVal) progressPercentVal.textContent = '100%';
+      const pIdx = pendingSeedQueue.findIndex((s) => s.pendingKey === pendingKey);
+      if (pIdx >= 0) pendingSeedQueue.splice(pIdx, 1);
+      activeDownloadsMap.delete(pendingKey);
+      activeDownloadIds.delete(pendingKey);
+      if (result?.downloadId) {
+        activeDownloadsMap.delete(result.downloadId);
+        activeDownloadIds.delete(result.downloadId);
+      }
+
+      if (result && result.success && !result.canceled) {
         const countLabel = result.count || 1;
-        if (progressStatusLabel) {
-          progressStatusLabel.textContent = shouldDownloadAsPlaylist
-            ? `Saved ${countLabel} tracks in sequence to "${result.playlist || 'Playlist'}"`
-            : 'Saved track to offline library';
-        }
         showToast(shouldDownloadAsPlaylist
-          ? `Downloaded ${countLabel} songs into "${result.playlist || 'Playlist'}" & library`
-          : (isVideo ? 'Music video downloaded to offline storage' : 'Song downloaded cleanly to offline storage'));
-        inputDownloadUrl.value = '';
+          ? `Downloaded ${countLabel} songs into "${result.playlist || 'Playlist'}"`
+          : (isVideo ? 'Saved music video to offline library' : 'Saved track to offline library'));
         await loadLibrary();
-        setTimeout(() => {
-          if (!currentActiveDownloadId && downloadProgressBox) {
-            downloadProgressBox.style.display = 'none';
-          }
-        }, 2800);
       } else if (result && result.canceled) {
-        currentActiveDownloadId = null;
-        showToast('Download canceled by user');
+        // Quietly remove canceled download card without extra error or warning messages
       } else {
-        currentActiveDownloadId = null;
         const errorMsg = (result && result.error) ? result.error : 'Download failed';
-        if (progressStatusLabel) {
-          progressStatusLabel.textContent = errorMsg;
-          progressStatusLabel.style.color = '#f87171';
-        }
         showToast(`Download failed: ${errorMsg}`);
       }
+      renderActiveDownloadsList();
+      syncDownloadsIndicatorUI();
     } catch (err) {
-      currentActiveDownloadId = null;
-      if (progressStatusLabel) {
-        progressStatusLabel.textContent = `Error: ${err.message}`;
-        progressStatusLabel.style.color = '#f87171';
-      }
+      const pIdx = pendingSeedQueue.findIndex((s) => s.pendingKey === pendingKey);
+      if (pIdx >= 0) pendingSeedQueue.splice(pIdx, 1);
+      activeDownloadsMap.delete(pendingKey);
+      activeDownloadIds.delete(pendingKey);
+      renderActiveDownloadsList();
+      syncDownloadsIndicatorUI();
       showToast(`Download error: ${err.message}`);
-    } finally {
-      btnExecuteDownload.disabled = false;
     }
   }
-
-  let currentActiveDownloadId = null;
-  const btnCancelDownload = document.getElementById('btn-cancel-download');
-  btnCancelDownload?.addEventListener('click', async () => {
-    if (currentActiveDownloadId && window.braveApi?.cancelDownload) {
-      await window.braveApi.cancelDownload(currentActiveDownloadId);
-      showToast('Canceling download…');
-      if (progressStatusLabel) {
-        progressStatusLabel.textContent = 'Canceling download…';
-        progressStatusLabel.style.color = '#f87171';
-      }
-    }
-  });
 
   if (window.braveApi?.onDownloadProgress) {
     window.braveApi.onDownloadProgress((data) => {
       if (!data) return;
-      if (data.download_id || data.downloadId) {
-        currentActiveDownloadId = data.download_id || data.downloadId;
-      }
-      if (downloadProgressBox && downloadProgressBox.style.display === 'none') {
-        downloadProgressBox.style.display = 'flex';
-      }
-      const rawPct = typeof data.percent === 'number' ? data.percent : (typeof data.pct === 'number' ? data.pct : null);
-      if (rawPct !== null) {
-        const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
-        progressFillBar.style.width = `${pct}%`;
-        progressPercentVal.textContent = (data.itemTotal && data.itemIndex)
-          ? `${pct}% (${data.itemIndex}/${data.itemTotal})`
-          : `${pct}%`;
-        window.braveApi?.setTaskbarProgress(pct / 100);
-      }
-      if (data.complete) {
-        currentActiveDownloadId = null;
-        setTimeout(() => {
-          downloadProgressBox.style.display = 'none';
-          if (progressStatusLabel) progressStatusLabel.style.color = '';
-        }, 3000);
-      }
-      if (progressStatusLabel) {
-        if (data.status) {
-          progressStatusLabel.textContent = data.status;
-          if (data.error) {
-            progressStatusLabel.style.color = '#f87171';
+      const dlId = data.download_id || data.downloadId;
+      if (dlId) {
+        if (!data.complete) {
+          let item = activeDownloadsMap.get(dlId);
+          if (!item) {
+            const claimed = claimMatchingPendingSeed(dlId, data.provider || '');
+            if (claimed?.canceledImmediately) return;
+            item = {
+              ...(claimed?.existing || {}),
+              downloadId: dlId,
+              complete: false
+            };
           }
-        } else if (data.size) {
-          progressStatusLabel.textContent = `Downloading (${data.size})${data.eta ? ' • ETA ' + data.eta : ''}…`;
+          if (data.title) item.title = data.title;
+          if (data.artist) item.artist = data.artist;
+          if (data.thumbnail) item.thumbnail = data.thumbnail;
+          if (data.provider) item.provider = data.provider;
+          if (data.formatLabel) item.formatLabel = data.formatLabel;
+          if (typeof data.isPlaylist === 'boolean') item.isPlaylist = data.isPlaylist;
+          if (data.playlistName) item.playlistName = data.playlistName;
+          if (data.itemTotal) item.itemTotal = data.itemTotal;
+          if (data.itemIndex) item.itemIndex = data.itemIndex;
+          if (data.speed) item.speed = data.speed;
+          if (data.status) item.status = data.status;
+          const rawPct = typeof data.percent === 'number' ? data.percent : (typeof data.pct === 'number' ? data.pct : item.percent);
+          if (typeof rawPct === 'number') {
+            item.percent = Math.max(0, Math.min(100, Math.round(rawPct)));
+          }
+          activeDownloadsMap.set(dlId, item);
+          if (!activeDownloadIds.has(dlId)) {
+            activeDownloadIds.add(dlId);
+            syncDownloadsIndicatorUI();
+          }
+          renderActiveDownloadsList();
+        } else {
+          activeDownloadIds.delete(dlId);
+          const okCount = !data.error && !data.canceled && (data.trackSaved || data.count > 0);
+          if (okCount && state.currentTab !== 'downloads-view' && !seenCompletionIds.has(dlId)) {
+            seenCompletionIds.add(dlId);
+            unseenAddedDownloads += Math.max(1, Number(data.count) || 1);
+          }
+
+          if (data.canceled || !data.error) {
+            if (data.canceled) {
+              activeDownloadsMap.delete(dlId);
+              renderActiveDownloadsList();
+            } else {
+              const existing = activeDownloadsMap.get(dlId) || { downloadId: dlId };
+              existing.percent = 100;
+              existing.complete = true;
+              existing.speed = 'Complete';
+              if (data.trackSaved?.title) existing.title = data.trackSaved.title;
+              if (data.playlist) existing.title = data.playlist;
+              activeDownloadsMap.set(dlId, existing);
+              renderActiveDownloadsList();
+              setTimeout(() => {
+                activeDownloadsMap.delete(dlId);
+                renderActiveDownloadsList();
+              }, 650);
+            }
+          } else {
+            activeDownloadsMap.delete(dlId);
+            renderActiveDownloadsList();
+          }
+          syncDownloadsIndicatorUI();
         }
       }
-      if (data.speed) {
-        progressSpeed.textContent = data.speed;
-      }
-      // Reactive auto-update as tracks finish
-      if (data.trackSaved || data.playlistCreated) {
+      if (data.trackSaved || data.playlistCreated || data.canceled) {
         loadLibrary();
       }
+      // Forward live progress & completion into provider Download Float webviews
+      const serialized = JSON.stringify(data);
+      [ytWebview, spotifyWebview].forEach((wv) => {
+        try {
+          if (wv && typeof wv.executeJavaScript === 'function' && wv.getURL?.().startsWith('https://')) {
+            wv.executeJavaScript(`window.__braveFloatProgress?.(${serialized});`).catch(() => {});
+          }
+        } catch (_) {}
+      });
     });
   }
 
-  // Real-time backend library update event listener (no app reopening needed)
+  // Real-time backend library update event listener (handles disk deletions, imports & downloads live)
   if (window.braveApi?.onLibraryUpdated) {
     window.braveApi.onLibraryUpdated(async (data) => {
       await loadLibrary();
+      refreshDownloadsInfo();
+      if (state.player.currentTrack && state.library?.tracks) {
+        const stillExists = state.library.tracks.some((t) => t.id === state.player.currentTrack.id);
+        if (!stillExists) {
+          runtimeAudio.pause();
+          runtimeAudio.src = '';
+          state.player.currentTrack = null;
+          state.player.isPlaying = false;
+          playerTitle.textContent = 'Select a track to play';
+          playerArtist.textContent = 'Offline Library';
+          playerArtImg.src = EMPTY_MUSIC_THUMBNAIL;
+          if (playerWaves) playerWaves.style.display = 'none';
+          playerPlayIcon.style.display = 'block';
+          playerPauseIcon.style.display = 'none';
+        }
+      }
       if (activeDetailPlaylist) {
         if (!state.library.playlists || !state.library.playlists[activeDetailPlaylist]) {
           closePlaylistDetail();
@@ -1724,6 +2316,19 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  window.addEventListener('focus', () => {
+    if (state.currentTab === 'downloads-view') {
+      loadLibrary();
+      refreshDownloadsInfo();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.currentTab === 'downloads-view') {
+      loadLibrary();
+      refreshDownloadsInfo();
+    }
+  });
 
   btnOpenFolder?.addEventListener('click', () => {
     window.braveApi?.openDownloadsFolder();
@@ -1749,7 +2354,8 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const res = await window.braveApi.importLocalFiles();
       if (res && res.success) {
-        showToast(`Imported ${res.imported} track(s) into your library!`);
+        const count = res.count ?? res.imported ?? 0;
+        showToast(`Imported ${count} track(s) into your library!`);
         await loadLibrary();
       } else if (res && !res.canceled) {
         showToast(res?.error || 'No audio files imported');
@@ -2314,7 +2920,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="${fmt.badgeClass}" title="${escapeHtml(fmt.tooltip || fmt.label)}">${escapeHtml(fmt.label)}</span>
           </div>
         </td>
-        <td class="col-artist" title="${escapeHtml(track.artist || 'Unknown Artist')}">${escapeHtml(track.artist || 'Unknown Artist')}</td>
+        <td class="col-artist">${escapeHtml(track.artist || 'Unknown Artist')}</td>
         <td class="col-duration" style="width: 80px;">${formatDuration(track.duration)}</td>
         <td class="col-actions" style="width: 140px; text-align: right;">
           <div class="row-actions-group" style="justify-content: flex-end;">
@@ -3185,13 +3791,18 @@ document.addEventListener('DOMContentLoaded', () => {
   // Synchronize player bar in-app UI across local, YouTube Music, and Spotify
   function updatePlayerBarUI(info = {}) {
     const { title, artist, artworkUrl, isPlaying, duration, position } = info;
+    const isIdlePrompt = !title || title === 'Select a track to play' || title === 'No track selected';
+    const safeArtist = (isIdlePrompt && state.currentTab === 'downloads-view' && !state.player.currentTrack)
+      ? 'Offline Library'
+      : artist;
+    const safeIsPlaying = isIdlePrompt ? false : Boolean(isPlaying);
     if (playerTitle && title !== undefined) {
       playerTitle.textContent = title || 'Select a track to play';
       playerTitle.title = title || '';
     }
     if (playerArtist && artist !== undefined) {
-      playerArtist.textContent = artist || 'Offline Library';
-      playerArtist.title = artist || '';
+      playerArtist.textContent = safeArtist || 'Offline Library';
+      playerArtist.title = safeArtist || '';
     }
     if (playerArtImg && artworkUrl !== undefined) {
       const targetSrc = artworkUrl || EMPTY_MUSIC_THUMBNAIL;
@@ -3200,11 +3811,11 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
     if (playerPlayIcon && playerPauseIcon && isPlaying !== undefined) {
-      playerPlayIcon.style.display = isPlaying ? 'none' : 'block';
-      playerPauseIcon.style.display = isPlaying ? 'block' : 'none';
+      playerPlayIcon.style.display = safeIsPlaying ? 'none' : 'block';
+      playerPauseIcon.style.display = safeIsPlaying ? 'block' : 'none';
     }
     if (playerWaves && isPlaying !== undefined) {
-      playerWaves.style.display = isPlaying ? 'inline-flex' : 'none';
+      playerWaves.style.display = safeIsPlaying ? 'inline-flex' : 'none';
     }
     if (typeof position === 'number' && typeof duration === 'number' && duration > 0) {
       if (playerCurrentTime && !state.player.isDraggingSeek) {
@@ -3572,7 +4183,7 @@ document.addEventListener('DOMContentLoaded', () => {
           title: ytInfo?.title ? title : 'Select a track to play',
           artist: ytInfo?.title ? artist : 'YouTube Music',
           artworkUrl,
-          isPlaying: isYtPlaying,
+          isPlaying: Boolean(ytInfo?.title && isYtPlaying),
           duration,
           position
         });
@@ -3583,6 +4194,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const artworkUrl = spotifyInfo?.artworkUrl || '';
         const duration = spotifyInfo?.duration || 0;
         const position = spotifyInfo?.position || 0;
+        const spotifyPlayingWithTrack = Boolean(spotifyInfo?.title && isSpotifyPlaying);
 
         window.braveApi?.updateMprisState({
           title,
@@ -3591,8 +4203,8 @@ document.addEventListener('DOMContentLoaded', () => {
           duration,
           position,
           artworkUrl,
-          isPlaying: isSpotifyPlaying,
-          isPaused: !isSpotifyPlaying,
+          isPlaying: spotifyPlayingWithTrack,
+          isPaused: !spotifyPlayingWithTrack,
           canGoNext: true,
           canGoPrevious: true,
           trackId: 'spotify_' + title
@@ -3603,15 +4215,15 @@ document.addEventListener('DOMContentLoaded', () => {
           artist,
           album,
           artworkUrl,
-          isPlaying: isSpotifyPlaying,
-          isPaused: !isSpotifyPlaying
+          isPlaying: spotifyPlayingWithTrack,
+          isPaused: !spotifyPlayingWithTrack
         });
 
         updatePlayerBarUI({
           title: spotifyInfo?.title ? title : 'Select a track to play',
           artist: spotifyInfo?.title ? artist : 'Spotify',
           artworkUrl,
-          isPlaying: isSpotifyPlaying,
+          isPlaying: spotifyPlayingWithTrack,
           duration,
           position
         });
@@ -3655,7 +4267,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const trackCount = (data.tracks || []).length;
       const playlistCount = Object.keys(data.playlists || {}).length;
 
-      if (libraryCountBadge) libraryCountBadge.textContent = trackCount;
+      if (libraryCountBadge) {
+        libraryCountBadge.textContent = trackCount;
+        libraryCountBadge.classList.toggle('has-items', trackCount > 0);
+      }
       if (badgeAllMusic) badgeAllMusic.textContent = trackCount;
       if (badgePlaylists) badgePlaylists.textContent = playlistCount;
 
@@ -3669,10 +4284,14 @@ document.addEventListener('DOMContentLoaded', () => {
         playerSeekFill.style.width = '0%';
         playerCurrentTime.textContent = '0:00';
         playerTotalTime.textContent = '0:00';
+        if (activeDownloadIds.size === 0) {
+          document.getElementById('toast-container')?.replaceChildren();
+        }
       }
 
       renderTracksTable();
       renderPlaylistsGrid();
+      refreshDownloadsInfo();
 
       // Refresh dedicated playlist detail view if open
       if (playlistDetailModal && playlistDetailModal.style.display !== 'none' && activeDetailPlaylist) {
@@ -3698,12 +4317,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const visibleTracks = getSortedAndFilteredTracks();
     tracksTableBody.innerHTML = '';
 
+    const tracksTableContainer = tracksTableBody.closest('.tracks-table-container');
+    const playerBarEl = document.getElementById('runtime-player-bar');
+    if (playerBarEl) {
+      playerBarEl.classList.toggle('is-idle', !state.player.currentTrack);
+    }
+
     if (visibleTracks.length === 0) {
       emptyStateBox.style.display = 'flex';
+      if (tracksTableContainer) tracksTableContainer.classList.add('is-empty');
+      if (btnToggleSelectMode) btnToggleSelectMode.classList.add('is-disabled');
       return;
     }
 
     emptyStateBox.style.display = 'none';
+    if (tracksTableContainer) tracksTableContainer.classList.remove('is-empty');
+    if (btnToggleSelectMode) btnToggleSelectMode.classList.remove('is-disabled');
+    const fragment = document.createDocumentFragment();
 
     visibleTracks.forEach((track, idx) => {
       const isCurrentlyPlayingThis = state.player.currentTrack && state.player.currentTrack.id === track.id;
@@ -3775,8 +4405,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <span class="${fmt.badgeClass}" title="${escapeHtml(fmt.tooltip || fmt.label)}">${fmt.isVideo ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>' : ''}${escapeHtml(fmt.label)}</span>
           </div>
         </td>
-        <td class="col-artist" title="${escapeHtml(track.artist || 'Unknown Artist')}">${escapeHtml(track.artist || 'Unknown Artist')}</td>
-        <td class="col-album${assignedPlaylists.length > 0 ? ' col-album-link' : ''}" title="${assignedPlaylists.length > 0 ? `Open collection: ${escapeHtml(assignedPlaylists[0])}` : escapeHtml(albumDisplay)}">${escapeHtml(albumDisplay)}</td>
+        <td class="col-artist">${escapeHtml(track.artist || 'Unknown Artist')}</td>
+        <td class="col-album${assignedPlaylists.length > 0 ? ' col-album-link' : ''}">${escapeHtml(albumDisplay)}</td>
         <td class="col-duration" title="${escapeHtml(fmt.sizeLabel || '')}">${formatDuration(track.duration)}</td>
         <td class="col-actions">
           <div class="row-actions-group">
@@ -3804,19 +4434,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
               </svg>
             </button>
-            ${isBuiltIn
-              ? `<button class="row-action-btn built-in-locked-btn" disabled title="Built-in track is protected from deletion">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                  </svg>
-                </button>`
-              : `<button class="row-action-btn delete-btn" title="Delete offline file from storage">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                  </svg>
-                </button>`
-            }
           </div>
         </td>
       `;
@@ -3878,32 +4495,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       });
 
-      // Delete track
-      tr.querySelector('.delete-btn')?.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (confirm(`Remove "${track.title}" from downloaded offline music?`)) {
-          // If deleting currently playing track, stop player
-          if (state.player.currentTrack && state.player.currentTrack.id === track.id) {
-            runtimeAudio.pause();
-            runtimeAudio.src = '';
-            state.player.currentTrack = null;
-            state.player.isPlaying = false;
-            playerTitle.textContent = 'Select a track to play';
-            playerArtist.textContent = 'Offline Library';
-            playerArtImg.src = EMPTY_MUSIC_THUMBNAIL;
-            if (playerWaves) playerWaves.style.display = 'none';
-            playerPlayIcon.style.display = 'block';
-            playerPauseIcon.style.display = 'none';
-          }
+      if (idx < 14) {
+        tr.classList.add('dl-row-enter');
+        tr.style.animationDelay = `${Math.min(idx * 16, 180)}ms`;
+      }
 
-          await window.braveApi?.deleteTrack(track.id);
-          showToast('Track deleted from offline storage');
-          loadLibrary();
-        }
-      });
-
-      tracksTableBody.appendChild(tr);
+      fragment.appendChild(tr);
     });
+    tracksTableBody.appendChild(fragment);
   }
 
   function renderPlaylistsGrid() {
@@ -4026,21 +4625,28 @@ document.addEventListener('DOMContentLoaded', () => {
   // UTILITY HELPERS
   // ==========================================================================
 
+  let activeToastTimer = null;
+  let activeToastCleanupTimer = null;
+
   function showToast(message) {
     const container = document.getElementById('toast-container');
     if (!container) return;
+
+    if (activeToastTimer) clearTimeout(activeToastTimer);
+    if (activeToastCleanupTimer) clearTimeout(activeToastCleanupTimer);
+    container.replaceChildren();
 
     const toast = document.createElement('div');
     toast.className = 'toast';
     toast.textContent = message;
     container.appendChild(toast);
 
-    setTimeout(() => {
+    activeToastTimer = setTimeout(() => {
       toast.style.opacity = '0';
-      toast.style.transform = 'translateY(8px)';
-      toast.style.transition = 'all 180ms ease';
-      setTimeout(() => toast.remove(), 200);
-    }, 3200);
+      toast.style.transform = 'translateY(6px)';
+      toast.style.transition = 'opacity 180ms ease, transform 180ms ease';
+      activeToastCleanupTimer = setTimeout(() => toast.remove(), 200);
+    }, 3000);
   }
 
   function escapeHtml(str) {
@@ -4153,10 +4759,237 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // ==========================================================================
+  // TAB PERMISSIONS & SITE CONTROLS POPOVER (MATERIAL DARK)
+  // ==========================================================================
+  const DEFAULT_BROWSER_SETTINGS = {
+    zoomLevel: 1.0,
+    audioOutput: 'allow',
+    videoPlayback: true,
+    autoplay: true,
+    inlineMedia: true,
+    fullscreenEnabled: true,
+    microphone: 'allow',
+    camera: 'ask',
+    location: 'ask',
+    notifications: 'allow',
+    clipboard: true,
+    popups: true,
+    cookiesPolicy: 'all',
+    trackingProtection: false,
+    localStorage: true,
+    webgl: true,
+    webrtc: true,
+    encryptedMedia: true,
+    smoothScrolling: true,
+    hardwareAcceleration: 'on_demand',
+  };
+
+  let currentBrowserSettings = { ...DEFAULT_BROWSER_SETTINGS };
+  let permCookieTimer = null;
+  let permToastTimer = null;
+
+  const btnBrowserSettings = document.getElementById('btn-browser-settings');
+  const browserZoomBadge = document.getElementById('browser-zoom-badge');
+  const permBackdrop = document.getElementById('permissions-backdrop');
+  const permHostEl = document.getElementById('perm-site-host');
+  const permSubEl = document.getElementById('perm-site-sub');
+  const permDiagText = document.getElementById('perm-diag-text');
+  const permToastLine = document.getElementById('perm-toast-line');
+  const permBtnZoomReset = document.getElementById('perm-btn-zoom-reset');
+  const permBtnMute = document.getElementById('perm-btn-mute-toggle');
+  const permMuteLabel = document.getElementById('perm-mute-label');
+  const permMuteIcon = document.getElementById('perm-mute-icon');
+  const permBtnClearCookies = document.getElementById('perm-btn-clear-cookies');
+
+  function flashPermToast(msg) {
+    if (!permToastLine) return;
+    permToastLine.textContent = msg;
+    clearTimeout(permToastTimer);
+    permToastTimer = setTimeout(() => { permToastLine.textContent = ''; }, 1800);
+  }
+
+  function applyWebviewZoomAndAudio() {
+    const zoom = Math.min(2.0, Math.max(0.5, Number(currentBrowserSettings.zoomLevel) || 1.0));
+    const muted = currentBrowserSettings.audioOutput === 'block';
+    [ytWebview, spotifyWebview].forEach((wv) => {
+      if (!wv) return;
+      try {
+        if (typeof wv.setZoomFactor === 'function') wv.setZoomFactor(zoom);
+        if (typeof wv.setAudioMuted === 'function') wv.setAudioMuted(muted);
+      } catch (_) {}
+    });
+    if (browserZoomBadge) {
+      const pct = Math.round(zoom * 100);
+      browserZoomBadge.textContent = `${pct}%`;
+      browserZoomBadge.style.display = pct !== 100 ? 'inline-flex' : 'none';
+    }
+  }
+
+  function updatePermHeaderForTab() {
+    let host = 'music.youtube.com';
+    let sub = 'Tab permissions';
+    if (state.currentTab === 'downloads-view') {
+      host = 'Downloads';
+      sub = 'Offline library settings';
+    } else if (state.currentTab === 'spotify-view') {
+      host = 'open.spotify.com';
+      try {
+        const u = spotifyWebview?.getURL?.();
+        if (u && u.startsWith('http')) host = new URL(u).hostname;
+      } catch (_) {}
+    } else {
+      try {
+        const u = ytWebview?.getURL?.();
+        if (u && u.startsWith('http')) host = new URL(u).hostname;
+      } catch (_) {}
+    }
+    if (permHostEl) permHostEl.textContent = host;
+    if (permSubEl) permSubEl.textContent = sub;
+  }
+
+  function renderPermissionControls(s) {
+    currentBrowserSettings = { ...DEFAULT_BROWSER_SETTINGS, ...(s || {}) };
+    const pct = Math.round((Number(currentBrowserSettings.zoomLevel) || 1.0) * 100);
+    if (permBtnZoomReset) permBtnZoomReset.textContent = `${pct}%`;
+    const muted = currentBrowserSettings.audioOutput === 'block';
+    permBtnMute?.classList.toggle('is-muted', muted);
+    if (permMuteLabel) permMuteLabel.textContent = muted ? 'Muted' : 'Sound On';
+    if (permMuteIcon) {
+      permMuteIcon.innerHTML = muted
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>'
+        : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>';
+    }
+    const setCheck = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setCheck('perm-sw-popups', currentBrowserSettings.popups);
+    setCheck('perm-sw-autoplay', currentBrowserSettings.autoplay);
+    setCheck('perm-sw-video', currentBrowserSettings.videoPlayback && currentBrowserSettings.fullscreenEnabled);
+    setCheck('perm-sw-drm', currentBrowserSettings.encryptedMedia);
+    setCheck('perm-sw-clipboard', currentBrowserSettings.clipboard);
+    setVal('perm-sel-mic', currentBrowserSettings.microphone || 'allow');
+    setVal('perm-sel-cam', currentBrowserSettings.camera || 'ask');
+    setVal('perm-sel-loc', currentBrowserSettings.location || 'ask');
+    setVal('perm-sel-notif', currentBrowserSettings.notifications || 'allow');
+    setVal('perm-sel-cookies', currentBrowserSettings.cookiesPolicy || 'all');
+    setVal('perm-sel-hw', currentBrowserSettings.hardwareAcceleration || 'on_demand');
+    applyWebviewZoomAndAudio();
+  }
+
+  async function savePermissionPatch(patch, label) {
+    const next = { ...currentBrowserSettings, ...patch };
+    renderPermissionControls(next);
+    try {
+      const saved = await window.braveApi?.updateBrowserSettings?.(next);
+      if (saved) renderPermissionControls(saved);
+      if (label) flashPermToast(label);
+    } catch (_) {
+      flashPermToast('Save failed');
+    }
+  }
+
+  async function refreshPermDiagStatus() {
+    if (!permDiagText || !window.braveApi?.getBrowserDriverStatus) return;
+    try {
+      const diag = await window.braveApi.getBrowserDriverStatus();
+      const rt = diag?.runtime || 'Chromium';
+      const wv = diag?.widevine?.ready ? 'Widevine Ready' : (diag?.widevine?.pending ? 'Preparing Widevine…' : 'Widevine Missing');
+      permDiagText.textContent = `${rt} · ${wv}`;
+    } catch (_) {}
+  }
+
+  function openPermissionsPopover() {
+    if (!permBackdrop) return;
+    updatePermHeaderForTab();
+    refreshPermDiagStatus();
+    permBackdrop.style.display = 'block';
+    btnBrowserSettings?.classList.add('active');
+    btnBrowserSettings?.setAttribute('aria-expanded', 'true');
+  }
+
+  function closePermissionsPopover() {
+    if (!permBackdrop || permBackdrop.style.display === 'none') return;
+    permBackdrop.style.display = 'none';
+    btnBrowserSettings?.classList.remove('active');
+    btnBrowserSettings?.setAttribute('aria-expanded', 'false');
+  }
+
+  btnBrowserSettings?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (permBackdrop && permBackdrop.style.display !== 'none') closePermissionsPopover();
+    else openPermissionsPopover();
+  });
+  document.getElementById('perm-btn-close')?.addEventListener('click', closePermissionsPopover);
+  permBackdrop?.addEventListener('click', (e) => {
+    if (e.target === permBackdrop) closePermissionsPopover();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && permBackdrop && permBackdrop.style.display !== 'none') {
+      closePermissionsPopover();
+    }
+  });
+  document.getElementById('perm-btn-reload')?.addEventListener('click', () => {
+    btnReload?.click();
+    flashPermToast('Reloading…');
+  });
+  document.getElementById('perm-btn-reset')?.addEventListener('click', () => savePermissionPatch(DEFAULT_BROWSER_SETTINGS, 'Reset'));
+
+  const stepPermZoom = (d) => {
+    const next = Math.min(2.0, Math.max(0.5, Math.round(((currentBrowserSettings.zoomLevel || 1) + d) * 100) / 100));
+    savePermissionPatch({ zoomLevel: next }, `${Math.round(next * 100)}%`);
+  };
+  document.getElementById('perm-btn-zoom-out')?.addEventListener('click', () => stepPermZoom(-0.1));
+  document.getElementById('perm-btn-zoom-in')?.addEventListener('click', () => stepPermZoom(0.1));
+  permBtnZoomReset?.addEventListener('click', () => savePermissionPatch({ zoomLevel: 1.0 }, '100%'));
+  permBtnMute?.addEventListener('click', () => {
+    const muted = currentBrowserSettings.audioOutput === 'block';
+    savePermissionPatch({ audioOutput: muted ? 'allow' : 'block' }, muted ? 'Sound on' : 'Muted');
+  });
+
+  document.getElementById('perm-sw-popups')?.addEventListener('change', (e) => savePermissionPatch({ popups: e.target.checked }));
+  document.getElementById('perm-sw-autoplay')?.addEventListener('change', (e) => savePermissionPatch({ autoplay: e.target.checked }));
+  document.getElementById('perm-sw-video')?.addEventListener('change', (e) => savePermissionPatch({ videoPlayback: e.target.checked, fullscreenEnabled: e.target.checked }));
+  document.getElementById('perm-sw-drm')?.addEventListener('change', (e) => savePermissionPatch({ encryptedMedia: e.target.checked }));
+  document.getElementById('perm-sw-clipboard')?.addEventListener('change', (e) => savePermissionPatch({ clipboard: e.target.checked }));
+  document.getElementById('perm-sel-mic')?.addEventListener('change', (e) => savePermissionPatch({ microphone: e.target.value }));
+  document.getElementById('perm-sel-cam')?.addEventListener('change', (e) => savePermissionPatch({ camera: e.target.value }));
+  document.getElementById('perm-sel-loc')?.addEventListener('change', (e) => savePermissionPatch({ location: e.target.value }));
+  document.getElementById('perm-sel-notif')?.addEventListener('change', (e) => savePermissionPatch({ notifications: e.target.value }));
+  document.getElementById('perm-sel-cookies')?.addEventListener('change', (e) => savePermissionPatch({ cookiesPolicy: e.target.value }, 'Saved'));
+  document.getElementById('perm-sel-hw')?.addEventListener('change', (e) => savePermissionPatch({ hardwareAcceleration: e.target.value }, 'Saved'));
+
+  document.getElementById('perm-btn-clear-cache')?.addEventListener('click', async () => {
+    await window.braveApi?.clearBrowserData?.('cache');
+    flashPermToast('Cache cleared');
+  });
+  permBtnClearCookies?.addEventListener('click', async () => {
+    if (!permBtnClearCookies.classList.contains('confirm-danger')) {
+      permBtnClearCookies.classList.add('confirm-danger');
+      permBtnClearCookies.textContent = 'Confirm Clear?';
+      clearTimeout(permCookieTimer);
+      permCookieTimer = setTimeout(() => {
+        permBtnClearCookies.classList.remove('confirm-danger');
+        permBtnClearCookies.textContent = 'Clear Cookies';
+      }, 3000);
+      return;
+    }
+    clearTimeout(permCookieTimer);
+    permBtnClearCookies.classList.remove('confirm-danger');
+    permBtnClearCookies.textContent = 'Clear Cookies';
+    await window.braveApi?.clearBrowserData?.('cookies');
+    refreshAuthStatusUI?.();
+    flashPermToast('Cookies cleared');
+  });
+
+  [ytWebview, spotifyWebview].forEach((wv) => {
+    wv?.addEventListener('dom-ready', applyWebviewZoomAndAudio);
+  });
+
   // Initial setup & data load
   setupCustomDropdowns();
   loadLibrary();
   refreshAuthStatusUI();
+  window.braveApi?.getBrowserSettings?.().then(renderPermissionControls).catch(() => {});
   const loadYouTubeMusic = () => {
     if (!ytWebview) return;
     const source = ytWebview.getAttribute('src') || '';

@@ -1,49 +1,45 @@
 # Security Policy
 
-Codemo Open Source Labs (Codemo OSL) takes the security of Brave Music and our users seriously. This document outlines our vulnerability disclosure process and security posture.
+Codemo Open Source Labs (Codemo OSL) takes the security and privacy of Brave Music seriously. This document outlines vulnerability reporting and verified runtime boundaries.
 
 ---
 
 ## 1. Supported Versions
 
-Security updates are applied to the active release stream:
-
 | Version | Supported | Status |
 | :--- | :--- | :--- |
-| `1.0.x` | Yes | Active Release |
+| `1.0.x` | Yes | Active Release (`1.0.35-r`) |
 | `< 1.0` | No | Unsupported Development Builds |
 
 ---
 
 ## 2. Reporting a Vulnerability
 
-If you discover a security vulnerability in Brave Music, please report it responsibly:
+If you discover a security vulnerability in Brave Music, please report it privately:
 
-- **Email**: Send detailed disclosure reports to `security@codemoteams.org`.
+- **Email**: Send detailed reports to `security@codemoteams.org` (or `cosl@codemoteams.org`).
 - **Subject Line**: `[SECURITY VULNERABILITY] Brave Music - Component Name`
-- **Report Contents**:
-  - Clear description of the vulnerability.
-  - Step-by-step reproduction instructions or proof of concept.
-  - Impact assessment (e.g., remote code execution, IPC escape, data leak).
-  - Any proposed remediations.
+- **Include**:
+  - Clear description and affected component (`main.js`, `preload.js`, `backend/`, `crates/brave-music-core`, or UI).
+  - Step-by-step reproduction notes.
+  - Impact assessment and suggested remediation, if known.
 
-Do not open public GitHub issues for undisclosed security vulnerabilities. We will acknowledge receipt within 48 hours and work with you on a patch and responsible disclosure timeline.
+Do not open public GitHub issues for undisclosed vulnerabilities.
 
 ---
 
 ## 3. Core Security Architecture
 
-Brave Music enforces strict security boundaries:
+### Chromium Process & Preload Isolation (`main.js`, `preload.js`)
+- Brave Music runs on pinned CastLabs Electron (`45.5.0+wvcus`) with `contextIsolation: true` and `nodeIntegration: false` for renderer surfaces.
+- Only explicitly typed IPC wrappers exposed via `contextBridge.exposeInMainWorld('braveApi', ...)` in `preload.js` cross from renderer code to the main/backend processes.
+- Streaming providers run inside an isolated Electron session partition (`persist:bravemusic`) with declarative network ad/tracker blocking (`AdBlockService`, `BraveShieldsRules`) and debounced DOM filters (`src/js/webview-shields.js`).
+- Debian (`.deb`) post-install hooks register a dedicated AppArmor profile (`/etc/apparmor.d/brave-music`) so Chromium user namespaces (`chrome-sandbox` / `userns`) function without requiring `--no-sandbox` on host `.deb` installs.
 
-### Native Rust / Tauri & WebKitGTK Isolation (Zero Electron)
-- Brave Music runs purely on a compiled Rust backend (`tauri-preview` + `crates/brave-music-core`) and system WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`), completely free of deprecated Electron / Chromium runtime dependencies.
-- UI and webview communication uses explicit, typed Tauri IPC commands governed by capability ACLs (`tauri-preview/src-tauri/capabilities/main.json`).
-- Network-level and cosmetic ad/tracker filtering in `src/js/webview-shields.js` runs strictly inside player webviews with no arbitrary remote code loading.
+### Authentication & Cookie Handling (`YTMDevtoolsAuthService`)
+- External Google sign-in spawns a temporary isolated browser profile under the system Chrome/Chromium binary monitored solely over loopback Chrome DevTools Protocol (`127.0.0.1`), syncs authenticated provider cookies into `persist:bravemusic`, and cleans temporary profile locks/locks cleanly.
+- Logging out via `logoutService()` removes persisted auth metadata (`user_accounts.json`) and clears domain session cookies from both the active Electron partition and cached sign-in profiles.
 
-### Authentication & Cookie Storage
-- Brave Music persists local session metadata (`user_accounts.json`) and imported/session cookies (`ytmusic_session.json`, `spotify_session.json`) in `~/.config/brave-music/` with strict private POSIX permissions (`0700` directory, `0600` files) and atomic writes.
-- Under unconfined `.deb`/desktop installs, **Default Browser Sign-In** reads session cookies strictly locally (preferring plaintext Firefox SQLite without storing passwords); inside strict Ubuntu Snap confinement (`core24`), or whenever selected directly, Brave Music provides the isolated **Built-In Secure Sign-In Window** (`auth-window` on native WebKitGTK UA without polyfills) plus Emergency `.json` cookie import.
-- All bundled download binaries (`backend/bin/yt-dlp`, `ffmpeg`, `ffprobe`, and optional `node` shim) execute locally inside the app / Snap `core24` sandbox with zero third-party telemetry.
-
-### Dependency Auditing
-- Continuous automated cargo & dependency auditing is enforced on all Rust crates and native runtime shared libraries.
+### Rust Library & Local Execution (`crates/brave-music-core`, `backend/bin/`)
+- Library persistence in `crates/brave-music-core` uses atomic temp-file replacement (`save_atomic` via `tempfile`) so partial writes cannot corrupt `library.json`.
+- Media downloads and metadata tagging execute local bundled binaries (`backend/bin/brave-music-engine`, `yt-dlp`, `qjs`, `ffmpeg`, `ffprobe`) after validating supported provider URLs (`http:` / `https:`), with zero external telemetry.

@@ -43,16 +43,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Require configured Snap Store credentials
+      - name: Detect Snap Store secret availability
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         run: |
-          if [ -z "${SNAPCRAFT_STORE_CREDENTIALS:-}" ]; then
-            echo "SNAPCRAFT_STORE_CREDENTIALS is not configured for this repository." >&2
-            exit 1
+          if [ -n "${SNAPCRAFT_STORE_CREDENTIALS:-}" ]; then
+            echo "HAS_STORE_CREDS=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_STORE_CREDS=false" >> "$GITHUB_ENV"
+            echo "SNAPCRAFT_STORE_CREDENTIALS is not configured; artifact uploaded for manual or local snapcraft upload."
           fi
 
       - name: Publish to the Snap Store stable channel
+        if: ${{ env.HAS_STORE_CREDS == 'true' }}
         uses: canonical/action-publish@v1
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}

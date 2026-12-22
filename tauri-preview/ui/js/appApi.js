@@ -265,11 +265,18 @@ window.addEventListener('error', (event) => {
       invoke('respond_permission_prompt', { id, allow, rememberKey }),
     getBrowserDriverStatus: () => invoke('get_browser_driver_status'),
     onPermissionPrompt: (callback) => listenTauriEvent('browser-permission-prompt', callback),
+    togglePermissionsPopup: (open = null, activeTab = null) =>
+      invoke('toggle_permissions_popup', { open, activeTab }),
+    closePermissionsPopup: () => invoke('close_permissions_popup'),
+    onPermissionsPopupState: (callback) => listenTauriEvent('permissions-popup-state', callback),
+    onNavigateToDownloads: (callback) => listenTauriEvent('navigate-to-downloads', callback),
 
     // Musikcube Backend Status Stub
     getMusikcubeStatus: async () => ({ active: true, connected: true }),
     selectDownloadFolder: () => invoke('select_download_folder'),
-    importLocalFiles: () => invoke('open_folder'),
+    getDownloadsInfo: () => invoke('get_downloads_info'),
+    resetDownloadFolder: () => invoke('reset_download_folder'),
+    importLocalFiles: () => invoke('import_local_files'),
 
     // Event hooks no-op stubs
     onMprisCommand: () => () => {},

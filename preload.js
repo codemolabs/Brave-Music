@@ -5,6 +5,16 @@ contextBridge.exposeInMainWorld('braveApi', {
   minimize: () => ipcRenderer.invoke('window-minimize'),
   maximize: () => ipcRenderer.invoke('window-maximize'),
   close: () => ipcRenderer.invoke('window-close'),
+  toggleFullscreen: () => ipcRenderer.invoke('window-toggle-fullscreen'),
+  getWindowState: () => ipcRenderer.invoke('window-get-state'),
+  getWindowBounds: () => ipcRenderer.invoke('window-get-bounds'),
+  setWindowBounds: (bounds) => ipcRenderer.invoke('window-set-bounds', bounds),
+  showWindowMenu: (x, y) => ipcRenderer.invoke('show-window-menu', { x, y }),
+  onWindowStateChanged: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('window-state-changed', handler);
+    return () => ipcRenderer.removeListener('window-state-changed', handler);
+  },
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getPlatformInfo: () => ipcRenderer.invoke('get-platform-info'),
   getWidevineStatus: () => ipcRenderer.invoke('get-widevine-status'),
@@ -15,8 +25,15 @@ contextBridge.exposeInMainWorld('braveApi', {
   },
   setTaskbarProgress: (progress) => ipcRenderer.invoke('set-taskbar-progress', progress),
 
+  // Site Permissions & Browser Controls
+  getBrowserSettings: () => ipcRenderer.invoke('get-browser-settings'),
+  updateBrowserSettings: (settings) => ipcRenderer.invoke('update-browser-settings', settings),
+  clearBrowserData: (scope) => ipcRenderer.invoke('clear-browser-data', scope),
+  getBrowserDriverStatus: () => ipcRenderer.invoke('get-browser-driver-status'),
+
   // Library & Storage
   getLibrary: () => ipcRenderer.invoke('get-library'),
+  getDownloadsInfo: () => ipcRenderer.invoke('get-downloads-info'),
   deleteTrack: (trackId) => ipcRenderer.invoke('delete-track', trackId),
   deleteTracks: (trackIds) => ipcRenderer.invoke('delete-tracks', trackIds),
   createPlaylist: (payload) => ipcRenderer.invoke('create-playlist', payload),

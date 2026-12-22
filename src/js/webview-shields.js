@@ -90,12 +90,14 @@ function runShields() {
               count,
               detail: payload
             }));
-          } else if (typeof fetch === 'function') {
-            fetch('/__brave_shield_blocked__?t=' + Date.now() + '&count=' + count + '&source=' + encodeURIComponent(payload), {
-              method: 'GET',
-              cache: 'no-store',
-              credentials: 'omit'
-            }).catch(() => {});
+          } else if (window.braveMusicProvider && typeof window.braveMusicProvider.send === 'function') {
+            window.braveMusicProvider.send({
+              type: 'shield_blocked',
+              count,
+              detail: payload
+            });
+          } else {
+            console.debug('[BRAVE_SHIELD_BLOCKED]', count, payload);
           }
         }, 120);
       }
@@ -597,14 +599,14 @@ body {
     }
   }
 
-  // Throttled scan scheduler to protect main-thread frame budget during scrolling & hidden tabs
+  // Throttled scan scheduler to protect main-thread frame budget during scrolling & playback ticks
   let scanScheduled = false;
   let lastScanTime = 0;
   function scheduleScan() {
     if (document.hidden || window.__BRAVE_TAB_SUSPENDED__) return;
     if (scanScheduled) return;
     const now = Date.now();
-    const delay = Math.max(0, 600 - (now - lastScanTime));
+    const delay = Math.max(0, 1200 - (now - lastScanTime));
     scanScheduled = true;
     setTimeout(() => {
       scanScheduled = false;
@@ -614,7 +616,7 @@ body {
     }, delay);
   }
 
-  // Set up MutationObserver to react on DOM changes without flooding main thread during scrolling
+  // Observe childList additions only (avoiding subtree attribute mutation churn on CSS animations)
   const observer = new MutationObserver(() => {
     scheduleScan();
   });
@@ -622,25 +624,21 @@ body {
   if (document.documentElement) {
     observer.observe(document.documentElement, {
       childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'data-testid']
+      subtree: true
     });
   } else {
     document.addEventListener('DOMContentLoaded', () => {
       if (document.documentElement) {
         observer.observe(document.documentElement, {
           childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['class', 'data-testid']
+          subtree: true
         });
       }
     });
   }
 
   // Low-overhead periodic monitoring loop when visible
-  setInterval(scheduleScan, 4000);
+  setInterval(scheduleScan, 4500);
 
   console.log('[Brave Shields] Proactive traffic & glitch prevention engine active on', hostname);
 }

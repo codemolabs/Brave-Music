@@ -30,7 +30,7 @@ body:
         - Android Milestone
         - Windows (Roadmap)
         - macOS
-        - Backend / C++ Audio Engine
+        - Rust Core Engine / Backend Services
     validations:
       required: true
   - type: textarea

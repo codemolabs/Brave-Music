@@ -47,6 +47,15 @@ class DownloadService {
       const id = uriMatch[2];
       return { type, id, canonicalUrl: `https://open.spotify.com/${type}/${id}` };
     }
+    const searchMatch = trimmed.match(/open\.spotify\.com\/search\/([^?#]+)/i);
+    if (searchMatch) {
+      let q = searchMatch[1];
+      try { q = decodeURIComponent(q); } catch {}
+      q = q.trim();
+      if (q) {
+        return { type: 'search', id: q, canonicalUrl: `https://open.spotify.com/search/${encodeURIComponent(q)}` };
+      }
+    }
     return null;
   }
 
@@ -186,14 +195,20 @@ class DownloadService {
     } catch { }
 
     try {
-      const sessionFile = path.join(config.paths.configDir, 'spotify_session.json');
-      if (fs.existsSync(sessionFile)) {
-        const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
-        if (Array.isArray(parsed)) {
-          const found = parsed.find(c => c && c.name === 'sp_dc' && c.value);
-          if (found) return found.value;
-        } else if (parsed && typeof parsed.sp_dc === 'string') {
-          return parsed.sp_dc;
+      const electron = require('electron');
+      const candidates = [
+        electron?.app ? path.join(electron.app.getPath('userData'), 'spotify_session.json') : null,
+        path.join(config.paths.dataDir, 'spotify_session.json')
+      ].filter(Boolean);
+      for (const sessionFile of candidates) {
+        if (fs.existsSync(sessionFile)) {
+          const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+          if (Array.isArray(parsed)) {
+            const found = parsed.find(c => c && c.name === 'sp_dc' && c.value);
+            if (found) return found.value;
+          } else if (parsed && typeof parsed.sp_dc === 'string') {
+            return parsed.sp_dc;
+          }
         }
       }
     } catch { }
@@ -545,7 +560,9 @@ class DownloadService {
 
     const { type, id, canonicalUrl } = parsed;
     const suffix = isVideo ? 'official music video' : 'official audio';
-    const suppliedTrack = type === 'track' ? this.normalizeTrackMetadata(suppliedMetadata) : null;
+    const suppliedTrack = (type === 'track' || type === 'search' || type === 'episode')
+      ? this.normalizeTrackMetadata(suppliedMetadata)
+      : null;
 
     if (suppliedTrack) {
       const candidates = await this.resolveBestYouTubeMatches(suppliedTrack, isVideo);
@@ -559,6 +576,20 @@ class DownloadService {
         spotifyArtist: suppliedTrack.artist,
         spotifyDuration: suppliedTrack.duration,
         thumbnail: suppliedTrack.thumbnail
+      };
+    }
+
+    if (type === 'search') {
+      const cleanQuery = String(id || '').replace(/\s+/g, ' ').trim();
+      const seedTrack = { title: cleanQuery, artist: '', duration: 0 };
+      const candidates = await this.resolveBestYouTubeMatches(seedTrack, isVideo);
+      return {
+        url: candidates[0] || `ytsearch1:${cleanQuery} ${suffix}`,
+        candidates,
+        isSpotify: true,
+        spotifyTitle: cleanQuery,
+        spotifyArtist: 'Spotify',
+        thumbnail: ''
       };
     }
 
@@ -646,10 +677,13 @@ class DownloadService {
     const flags = [
       '--ignore-config',
       '--no-update',
-      '--extractor-args', 'youtube:player_client=web_embedded,web,default',
       '--concurrent-fragments', '4'
     ];
     const nodeBin = config.paths.nodeBin;
+    const qjsBin = config.paths.qjsBin;
+    if (qjsBin) {
+      flags.push('--js-runtimes', `quickjs:${qjsBin}`);
+    }
     if (nodeBin) {
       flags.push('--js-runtimes', `node:${nodeBin}`);
     }
@@ -1335,19 +1369,23 @@ class DownloadService {
         const recordLine = lines.find(l => l.startsWith('RECORD:'));
         if (!recordLine) return resolve(null);
 
+        const cleanField = (v) => {
+          const s = String(v || '').trim();
+          return (s && s !== 'NA' && s !== 'null' && s !== 'undefined') ? s : '';
+        };
         const parts = recordLine.substring(7).split('<DELIM>');
-        const filepath = parts[0]?.trim();
+        const filepath = cleanField(parts[0]);
         if (!filepath || !fs.existsSync(filepath)) return resolve(null);
 
         resolve({
           filepath,
-          ytId: parts[1] || `${Date.now()}_${itemIndex}`,
-          rawTitle: parts[2] || '',
-          rawArtist: parts[3] || '',
-          rawCreator: parts[4] || '',
-          rawUploader: parts[5] || '',
-          ytDuration: parseInt(parts[6] || parts[4] || '0', 10) || 0,
-          ytThumb: parts[7] || parts[5] || ''
+          ytId: cleanField(parts[1]) || `${Date.now()}_${itemIndex}`,
+          rawTitle: cleanField(parts[2]),
+          rawArtist: cleanField(parts[3]),
+          rawCreator: cleanField(parts[4]),
+          rawUploader: cleanField(parts[5]),
+          ytDuration: parseInt(cleanField(parts[6]) || cleanField(parts[4]) || '0', 10) || 0,
+          ytThumb: cleanField(parts[7]) || cleanField(parts[5])
         });
       });
 
@@ -1365,16 +1403,20 @@ class DownloadService {
   async downloadSpotifyPlaylist({ spotifyData, downloadId, formatOpts, playlistName, onProgress, originalUrl }) {
     const effectivePlaylistName = (playlistName || spotifyData.name || 'Spotify Playlist').trim();
     const coverUrl = spotifyData.coverUrl || '';
-
-    libraryService.createPlaylist(effectivePlaylistName, coverUrl);
-    if (coverUrl) {
-      libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
-    }
+    const libBefore = libraryService.getLibrary();
+    const playlistExistedBefore = Boolean(
+      libBefore?.playlists && Object.prototype.hasOwnProperty.call(libBefore.playlists, effectivePlaylistName)
+    );
+    let playlistCommitted = playlistExistedBefore;
 
     const totalTracks = spotifyData.tracks.length;
     const addedTracks = [];
     const orderedTrackIds = [];
     const downloadsDir = config.paths.downloadsDir;
+
+    const formatLabel = formatOpts.isVideo
+      ? 'MP4 Video'
+      : `${(formatOpts.ext || 'MP3').toUpperCase()} ${formatOpts.bitrate || ''}`.trim();
 
     if (typeof onProgress === 'function') {
       onProgress({
@@ -1382,25 +1424,19 @@ class DownloadService {
         percent: 1,
         itemIndex: 0,
         itemTotal: totalTracks,
+        title: effectivePlaylistName,
+        artist: `0 of ${totalTracks} tracks`,
+        thumbnail: coverUrl,
+        provider: 'spotify',
+        isPlaylist: true,
+        playlistName: effectivePlaylistName,
         playlistCreated: { name: effectivePlaylistName, cover: coverUrl },
-        status: `Initialized "${effectivePlaylistName}" (${totalTracks} tracks in sequence)`
+        status: `0 of ${totalTracks} tracks`
       });
     }
 
     for (let i = 0; i < totalTracks; i++) {
-      if (this.canceledDownloads.has(downloadId)) {
-        this.canceledDownloads.delete(downloadId);
-        libraryService.syncPlaylistSequence(effectivePlaylistName, orderedTrackIds);
-        return {
-          success: addedTracks.length > 0,
-          downloadId,
-          canceled: true,
-          error: 'Download canceled by user',
-          count: addedTracks.length,
-          tracks: addedTracks,
-          playlist: effectivePlaylistName
-        };
-      }
+      if (this.canceledDownloads.has(downloadId)) break;
 
       const track = spotifyData.tracks[i];
       const currentPercent = Math.round((i / totalTracks) * 100);
@@ -1411,14 +1447,21 @@ class DownloadService {
           percent: currentPercent,
           itemIndex: i + 1,
           itemTotal: totalTracks,
-          speed: 'Spotify Engine',
+          title: effectivePlaylistName,
+          artist: `Track ${i + 1}/${totalTracks} · ${track.title}${track.artist ? ' — ' + track.artist : ''}`,
+          thumbnail: track.thumbnail || coverUrl,
+          provider: 'spotify',
+          isPlaylist: true,
+          playlistName: effectivePlaylistName,
+          speed: '',
           size: `${i + 1}/${totalTracks}`,
-          status: `Downloading ${i + 1} of ${totalTracks}: ${track.title} (${track.artist})…`
+          status: `Downloading ${i + 1} of ${totalTracks}: ${track.title}`
         });
       }
 
       try {
         const bestMatchUrl = await this.resolveBestYouTubeMatch(track, formatOpts.isVideo);
+        if (this.canceledDownloads.has(downloadId)) break;
         const queries = bestMatchUrl
           ? [bestMatchUrl, ...this.buildSpotifyQueries(track, formatOpts.isVideo)]
           : this.buildSpotifyQueries(track, formatOpts.isVideo);
@@ -1435,8 +1478,9 @@ class DownloadService {
             onProgress,
             downloadsDir
           });
-          if (dlResult) break;
+          if (dlResult || this.canceledDownloads.has(downloadId)) break;
         }
+        if (this.canceledDownloads.has(downloadId)) break;
 
         if (dlResult) {
           await this.embedTrackMetadata(dlResult.filepath, {
@@ -1468,6 +1512,11 @@ class DownloadService {
 
           const savedTrack = libraryService.addTrack(trackData);
           if (savedTrack) {
+            if (!playlistCommitted) {
+              libraryService.createPlaylist(effectivePlaylistName, coverUrl);
+              if (coverUrl) libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
+              playlistCommitted = true;
+            }
             libraryService.addTrackToPlaylist(savedTrack.id, effectivePlaylistName);
             orderedTrackIds.push(savedTrack.id);
             addedTracks.push(savedTrack);
@@ -1489,18 +1538,54 @@ class DownloadService {
       }
     }
 
-    libraryService.syncPlaylistSequence(effectivePlaylistName, orderedTrackIds);
-    if (coverUrl) {
-      libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
+    if (playlistCommitted) {
+      libraryService.syncPlaylistSequence(effectivePlaylistName, orderedTrackIds);
+      if (coverUrl) {
+        libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
+      }
+    }
+
+    if (this.canceledDownloads.has(downloadId)) {
+      this.canceledDownloads.delete(downloadId);
+      if (addedTracks.length === 0 && !playlistExistedBefore && playlistCommitted) {
+        try { libraryService.deletePlaylist(effectivePlaylistName, false); } catch (_) {}
+      }
+      if (typeof onProgress === 'function') {
+        onProgress({
+          downloadId,
+          percent: 100,
+          complete: true,
+          canceled: true,
+          error: null,
+          count: addedTracks.length,
+          playlist: effectivePlaylistName,
+          status: ''
+        });
+      }
+      return {
+        success: addedTracks.length > 0,
+        downloadId,
+        canceled: true,
+        error: null,
+        count: addedTracks.length,
+        tracks: addedTracks,
+        playlist: effectivePlaylistName
+      };
     }
 
     if (typeof onProgress === 'function') {
       onProgress({
         downloadId,
         percent: 100,
+        complete: true,
+        count: addedTracks.length,
+        playlist: effectivePlaylistName,
+        error: addedTracks.length === 0 ? 'Could not download tracks from Spotify playlist' : null,
         itemIndex: totalTracks,
         itemTotal: totalTracks,
-        status: `Completed playlist download (${addedTracks.length}/${totalTracks} tracks saved)`
+        status: addedTracks.length > 0
+          ? `Completed playlist download (${addedTracks.length}/${totalTracks} tracks saved)`
+          : 'Could not download tracks from Spotify playlist'
       });
     }
 
@@ -1518,16 +1603,20 @@ class DownloadService {
   async downloadYouTubePlaylist({ ytData, downloadId, formatOpts, playlistName, onProgress, originalUrl }) {
     const effectivePlaylistName = (playlistName || ytData.name || 'YouTube Playlist').trim();
     const coverUrl = ytData.coverUrl || '';
-
-    libraryService.createPlaylist(effectivePlaylistName, coverUrl);
-    if (coverUrl) {
-      libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
-    }
+    const libBefore = libraryService.getLibrary();
+    const playlistExistedBefore = Boolean(
+      libBefore?.playlists && Object.prototype.hasOwnProperty.call(libBefore.playlists, effectivePlaylistName)
+    );
+    let playlistCommitted = playlistExistedBefore;
 
     const totalTracks = ytData.tracks.length;
     const addedTracks = [];
     const orderedTrackIds = [];
     const downloadsDir = config.paths.downloadsDir;
+
+    const formatLabel = formatOpts.isVideo
+      ? 'MP4 Video'
+      : `${(formatOpts.ext || 'MP3').toUpperCase()} ${formatOpts.bitrate || ''}`.trim();
 
     if (typeof onProgress === 'function') {
       onProgress({
@@ -1535,25 +1624,19 @@ class DownloadService {
         percent: 1,
         itemIndex: 0,
         itemTotal: totalTracks,
+        title: effectivePlaylistName,
+        artist: `0 of ${totalTracks} tracks`,
+        thumbnail: coverUrl,
+        provider: 'youtube',
+        isPlaylist: true,
+        playlistName: effectivePlaylistName,
         playlistCreated: { name: effectivePlaylistName, cover: coverUrl },
-        status: `Initialized "${effectivePlaylistName}" (${totalTracks} tracks in sequence)`
+        status: `0 of ${totalTracks} tracks`
       });
     }
 
     for (let i = 0; i < totalTracks; i++) {
-      if (this.canceledDownloads.has(downloadId)) {
-        this.canceledDownloads.delete(downloadId);
-        libraryService.syncPlaylistSequence(effectivePlaylistName, orderedTrackIds);
-        return {
-          success: addedTracks.length > 0,
-          downloadId,
-          canceled: true,
-          error: 'Download canceled by user',
-          count: addedTracks.length,
-          tracks: addedTracks,
-          playlist: effectivePlaylistName
-        };
-      }
+      if (this.canceledDownloads.has(downloadId)) break;
 
       const track = ytData.tracks[i];
       const overallPercent = Math.round((i / totalTracks) * 100);
@@ -1564,9 +1647,15 @@ class DownloadService {
           percent: overallPercent,
           itemIndex: i + 1,
           itemTotal: totalTracks,
-          speed: 'YouTube Engine',
+          title: effectivePlaylistName,
+          artist: `Track ${i + 1}/${totalTracks} · ${track.title}`,
+          thumbnail: track.thumbnail || coverUrl,
+          provider: 'youtube',
+          isPlaylist: true,
+          playlistName: effectivePlaylistName,
+          speed: '',
           size: `${i + 1}/${totalTracks}`,
-          status: `Downloading ${i + 1} of ${totalTracks}: ${track.title}…`
+          status: `Downloading ${i + 1} of ${totalTracks}: ${track.title}`
         });
       }
 
@@ -1584,6 +1673,7 @@ class DownloadService {
           onProgress,
           downloadsDir
         });
+        if (this.canceledDownloads.has(downloadId)) break;
 
         if (dlResult) {
           const cleaned = this.cleanTrackMetadata({
@@ -1623,6 +1713,11 @@ class DownloadService {
 
           const savedTrack = libraryService.addTrack(trackData);
           if (savedTrack) {
+            if (!playlistCommitted) {
+              libraryService.createPlaylist(effectivePlaylistName, coverUrl);
+              if (coverUrl) libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
+              playlistCommitted = true;
+            }
             libraryService.addTrackToPlaylist(savedTrack.id, effectivePlaylistName);
             if (!coverUrl && dlResult.ytThumb) {
               libraryService.setPlaylistCover(effectivePlaylistName, dlResult.ytThumb);
@@ -1647,18 +1742,54 @@ class DownloadService {
       }
     }
 
-    libraryService.syncPlaylistSequence(effectivePlaylistName, orderedTrackIds);
-    if (coverUrl) {
-      libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
+    if (playlistCommitted) {
+      libraryService.syncPlaylistSequence(effectivePlaylistName, orderedTrackIds);
+      if (coverUrl) {
+        libraryService.setPlaylistCover(effectivePlaylistName, coverUrl);
+      }
+    }
+
+    if (this.canceledDownloads.has(downloadId)) {
+      this.canceledDownloads.delete(downloadId);
+      if (addedTracks.length === 0 && !playlistExistedBefore && playlistCommitted) {
+        try { libraryService.deletePlaylist(effectivePlaylistName, false); } catch (_) {}
+      }
+      if (typeof onProgress === 'function') {
+        onProgress({
+          downloadId,
+          percent: 100,
+          complete: true,
+          canceled: true,
+          error: null,
+          count: addedTracks.length,
+          playlist: effectivePlaylistName,
+          status: ''
+        });
+      }
+      return {
+        success: addedTracks.length > 0,
+        downloadId,
+        canceled: true,
+        error: null,
+        count: addedTracks.length,
+        tracks: addedTracks,
+        playlist: effectivePlaylistName
+      };
     }
 
     if (typeof onProgress === 'function') {
       onProgress({
         downloadId,
         percent: 100,
+        complete: true,
+        count: addedTracks.length,
+        playlist: effectivePlaylistName,
+        error: addedTracks.length === 0 ? 'Could not download tracks from YouTube playlist' : null,
         itemIndex: totalTracks,
         itemTotal: totalTracks,
-        status: `Completed playlist download (${addedTracks.length}/${totalTracks} tracks saved)`
+        status: addedTracks.length > 0
+          ? `Completed playlist download (${addedTracks.length}/${totalTracks} tracks saved)`
+          : 'Could not download tracks from YouTube playlist'
       });
     }
 
@@ -1673,7 +1804,7 @@ class DownloadService {
   }
 
   // Start download via auto-selected engine (Spotify Pathfinder/Embed / Zotify / yt-dlp)
-  async startDownload({ url: rawUrl, isPlaylist, playlistName, format = 'audio-mp3', audioBitrate, sourceFormatId, trackMetadata, onProgress }) {
+  async startDownload({ url: rawUrl, isPlaylist, playlistName, format = 'audio-mp3', audioBitrate, sourceFormatId, trackMetadata, collectionTracks, onProgress }) {
     // Storage space pre-check
     const diskCheck = this.checkDiskSpace();
     if (!diskCheck.sufficient) {
@@ -1683,12 +1814,40 @@ class DownloadService {
       };
     }
 
-    const downloadId = Date.now().toString();
+    const downloadId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const suppliedTrackInit = this.normalizeTrackMetadata(trackMetadata);
     const safeBitrate = [128, 192, 256, 320].includes(Number(audioBitrate)) ? Number(audioBitrate) : null;
     const safeSourceFormatId = typeof sourceFormatId === 'string' && /^[0-9][a-zA-Z0-9_-]{0,31}$/.test(sourceFormatId)
       ? sourceFormatId : null;
     const formatOpts = this.getFormatOptions(format, safeBitrate);
+    const initialProvider = this.isSpotifyUrl(rawUrl) ? 'spotify' : 'youtube';
+    const formatLabel = formatOpts.isVideo
+      ? 'MP4 Video'
+      : `${(formatOpts.ext || 'MP3').toUpperCase()} ${formatOpts.bitrate || ''}`.trim();
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        downloadId,
+        percent: 2,
+        title: (isPlaylist && playlistName) ? playlistName : (suppliedTrackInit?.title || playlistName || 'Preparing download…'),
+        artist: suppliedTrackInit?.artist || '',
+        thumbnail: suppliedTrackInit?.thumbnail || '',
+        provider: initialProvider,
+        isPlaylist: Boolean(isPlaylist),
+        playlistName: playlistName || '',
+        speed: '',
+        status: 'Preparing download…'
+      });
+    }
     const url = await this.expandShortUrl(rawUrl);
+
+    if (this.canceledDownloads.has(downloadId)) {
+      this.canceledDownloads.delete(downloadId);
+      if (typeof onProgress === 'function') {
+        onProgress({ downloadId, percent: 100, complete: true, canceled: true, error: null, status: '' });
+      }
+      return { success: false, downloadId, canceled: true, error: null };
+    }
 
     // 1. Direct High-Resolution Spotify Playlist / Mix / Album / Artist handler
     if (this.isSpotifyPlaylistUrl(url)) {
@@ -1696,13 +1855,44 @@ class DownloadService {
         onProgress({
           downloadId,
           percent: 5,
-          speed: 'Spotify Engine',
-          size: 'Playlist',
-          status: 'Fetching Spotify playlist/mix metadata and full tracklist…'
+          title: playlistName || 'Preparing download…',
+          artist: '',
+          provider: 'spotify',
+          isPlaylist: true,
+          playlistName: playlistName || '',
+          speed: '',
+          size: '',
+          status: 'Preparing tracklist…'
         });
       }
 
-      const spotifyData = await this.fetchSpotifyPlaylistMetadata(url);
+      let spotifyData = await this.fetchSpotifyPlaylistMetadata(url);
+      if (this.canceledDownloads.has(downloadId)) {
+        this.canceledDownloads.delete(downloadId);
+        if (typeof onProgress === 'function') {
+          onProgress({ downloadId, percent: 100, complete: true, canceled: true, error: null, status: '' });
+        }
+        return { success: false, downloadId, canceled: true, error: null };
+      }
+      if ((!spotifyData || !Array.isArray(spotifyData.tracks) || spotifyData.tracks.length === 0) && Array.isArray(collectionTracks) && collectionTracks.length > 0) {
+        const cleanTracks = collectionTracks
+          .map((t, idx) => ({
+            title: String(t?.title || '').trim(),
+            artist: String(t?.artist || '').trim() || 'Unknown Artist',
+            duration: Number(t?.duration) > 0 ? Math.round(Number(t.duration)) : 0,
+            thumbnail: String(t?.thumbnail || ''),
+            index: idx + 1
+          }))
+          .filter(t => Boolean(t.title));
+        if (cleanTracks.length > 0) {
+          spotifyData = {
+            name: String(playlistName || 'Spotify Playlist').trim(),
+            coverUrl: cleanTracks[0].thumbnail || '',
+            source: 'spotify',
+            tracks: cleanTracks
+          };
+        }
+      }
       if (spotifyData && Array.isArray(spotifyData.tracks) && spotifyData.tracks.length > 0) {
         return this.downloadSpotifyPlaylist({
           spotifyData,
@@ -1715,10 +1905,14 @@ class DownloadService {
       }
 
       // Never fall back a Spotify playlist/mix URL to single-track oEmbed search (which produces 1-song broken playlists)
+      const spPlErr = 'Could not extract tracks from this Spotify playlist or mix. If it is personalized or private (Daily Mix, Blend, Daylist), sign in to Spotify in Brave Music and try again.';
+      if (typeof onProgress === 'function') {
+        onProgress({ downloadId, percent: 100, complete: true, error: spPlErr, status: spPlErr });
+      }
       return {
         success: false,
         downloadId,
-        error: 'Could not extract tracks from this Spotify playlist or mix. If it is personalized or private (Daily Mix, Blend, Daylist), sign in to Spotify in Brave Music and try again.'
+        error: spPlErr
       };
     }
 
@@ -1726,19 +1920,45 @@ class DownloadService {
     const urlIsPlaylist = /[?&]list=[a-zA-Z0-9_-]+/i.test(url) || /\/playlist\b/i.test(url) || /\/album\b/i.test(url) || /\/artist\b/i.test(url);
     const effectiveIsPlaylist = Boolean(isPlaylist || urlIsPlaylist);
 
-    // 2. Direct High-Resolution YouTube Playlist Handler
+    // 2. Direct High-Resolution YouTube Playlist / Mix Handler
     if (this.isYouTubePlaylistUrl(url) || (effectiveIsPlaylist && !isSpotify)) {
       if (typeof onProgress === 'function') {
         onProgress({
           downloadId,
           percent: 5,
-          speed: 'YouTube Engine',
-          size: 'Playlist',
-          status: 'Fetching YouTube playlist metadata and cover art…'
+          title: playlistName || 'Preparing download…',
+          artist: '',
+          provider: 'youtube',
+          isPlaylist: true,
+          playlistName: playlistName || '',
+          speed: '',
+          size: '',
+          status: 'Preparing tracklist…'
         });
       }
 
-      const ytData = await this.fetchYouTubePlaylistMetadata(url);
+      // YouTube RD* Mix URLs without ?v= fail on /playlist?list=RD...; synthesize seed watch?v=...&list=... URL
+      let ytPlaylistUrl = url;
+      try {
+        const parsedYt = new URL(url);
+        const listParam = parsedYt.searchParams.get('list') || '';
+        const vParam = parsedYt.searchParams.get('v') || '';
+        if (!vParam && listParam) {
+          const rdMatch = listParam.match(/^RD(?:AMVM|EM|CLAK)?([\w-]{11})/i);
+          if (rdMatch && rdMatch[1]) {
+            ytPlaylistUrl = `https://www.youtube.com/watch?v=${rdMatch[1]}&list=${listParam}`;
+          }
+        }
+      } catch (_) {}
+
+      const ytData = await this.fetchYouTubePlaylistMetadata(ytPlaylistUrl);
+      if (this.canceledDownloads.has(downloadId)) {
+        this.canceledDownloads.delete(downloadId);
+        if (typeof onProgress === 'function') {
+          onProgress({ downloadId, percent: 100, complete: true, canceled: true, error: null, status: '' });
+        }
+        return { success: false, downloadId, canceled: true, error: null };
+      }
       if (ytData && Array.isArray(ytData.tracks) && ytData.tracks.length > 0) {
         return this.downloadYouTubePlaylist({
           ytData,
@@ -1746,7 +1966,7 @@ class DownloadService {
           formatOpts,
           playlistName: playlistName || ytData.name,
           onProgress,
-          originalUrl: url
+          originalUrl: ytPlaylistUrl
         });
       }
     }
@@ -1756,6 +1976,47 @@ class DownloadService {
     // track URL directly and yt-dlp selects its best available audio stream.
     const suppliedTrack = this.normalizeTrackMetadata(trackMetadata);
     const resolved = await this.resolveUrl(url, formatOpts.isVideo, isSpotify ? suppliedTrack : null);
+    if (this.canceledDownloads.has(downloadId)) {
+      this.canceledDownloads.delete(downloadId);
+      if (typeof onProgress === 'function') {
+        onProgress({ downloadId, percent: 100, complete: true, canceled: true, error: null, status: '' });
+      }
+      return { success: false, downloadId, canceled: true, error: null };
+    }
+
+    let resolvedTitle = resolved.spotifyTitle || suppliedTrackInit?.title || '';
+    let resolvedArtist = resolved.spotifyArtist || suppliedTrackInit?.artist || '';
+    let resolvedThumb = resolved.thumbnail || suppliedTrackInit?.thumbnail || '';
+
+    if (!isSpotify && !resolvedTitle && /^https?:\/\//i.test(resolved.url || url)) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 1800);
+        const oeRes = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, {
+          signal: controller.signal
+        }).finally(() => clearTimeout(t));
+        if (oeRes.ok) {
+          const oe = await oeRes.json();
+          if (oe?.title) resolvedTitle = String(oe.title).trim();
+          if (oe?.author_name) resolvedArtist = String(oe.author_name).trim();
+          if (oe?.thumbnail_url) resolvedThumb = String(oe.thumbnail_url).trim();
+        }
+      } catch (_) {}
+    }
+
+    if (typeof onProgress === 'function' && (resolvedTitle || resolvedArtist || resolvedThumb)) {
+      onProgress({
+        downloadId,
+        percent: 8,
+        title: resolvedTitle || 'Downloading…',
+        artist: resolvedArtist || '',
+        thumbnail: resolvedThumb || '',
+        provider: resolved.isSpotify ? 'spotify' : initialProvider,
+        isPlaylist: effectiveIsPlaylist,
+        speed: '',
+        status: resolvedTitle || 'Downloading…'
+      });
+    }
 
     const downloadFormatArgs = [...formatOpts.ytdlpArgs];
     if (safeSourceFormatId && !effectiveIsPlaylist && !formatOpts.isVideo) {
@@ -1812,10 +2073,14 @@ class DownloadService {
               try { child.kill('SIGKILL'); } catch (e) { }
             }, 2000);
             this.activeProcesses.delete(downloadId);
+            const timeoutErr = 'Download stalled: network stream timed out after 90s of inactivity';
+            if (typeof onProgress === 'function') {
+              onProgress({ downloadId, percent: 100, complete: true, error: timeoutErr, status: timeoutErr });
+            }
             resolve({
               success: false,
               downloadId,
-              error: 'Download stalled: network stream timed out after 90s of inactivity'
+              error: timeoutErr
             });
           }
         }, 90000);
@@ -1864,22 +2129,35 @@ class DownloadService {
           return;
         }
 
-        // 3. Post-processing / FFmpeg merger
-        if (/\[(?:Merger|ffmpeg)\]/i.test(line)) {
+        // 2.5. Stream negotiation delay notice
+        if (/\[download\]\s+Sleeping\s+/i.test(line)) {
           onProgress({
             downloadId,
-            percent: 98,
-            speed: 'FFmpeg Engine',
-            status: 'Merging video & audio streams with FFmpeg…'
+            percent: 12,
+            speed: 'YouTube Engine',
+            status: 'Preparing stream transfer…'
           });
           return;
         }
 
-        // 4. Download 100% completion notice
+        // 3. Post-processing / FFmpeg merger or audio extraction
+        if (/\[(?:Merger|ffmpeg|ExtractAudio)\]/i.test(line)) {
+          onProgress({
+            downloadId,
+            percent: 98,
+            speed: 'FFmpeg Engine',
+            status: /ExtractAudio/i.test(line)
+              ? 'Converting audio & embedding metadata…'
+              : 'Merging video & audio streams with FFmpeg…'
+          });
+          return;
+        }
+
+        // 4. Stream download 100% completion notice (post-processing follows before final complete: true)
         if (/\[download\]\s+100%/i.test(line)) {
           onProgress({
             downloadId,
-            percent: 100,
+            percent: 96,
             speed: 'Finalizing',
             status: 'Processing metadata and saving track…'
           });
@@ -1889,7 +2167,7 @@ class DownloadService {
         // 5. Real-time download progress percentage, speed and ETA
         const pctMatch = line.match(/\[download\]\s+([\d.]+)%/i);
         if (pctMatch) {
-          const pct = parseFloat(pctMatch[1]);
+          const pct = Math.min(95, parseFloat(pctMatch[1]));
           const sizeMatch = line.match(/of\s+(?:~\s*)?([\d.]+\s*[a-zA-Z]+)/i);
           const size = sizeMatch ? sizeMatch[1].trim() : '';
           const speedMatch = line.match(/at\s+((?:~?\s*[\d.]+\s*[a-zA-Z/]+)|(?:Unknown(?:\s+speed)?))/i);
@@ -1938,7 +2216,7 @@ class DownloadService {
 
         const recordLines = outputLines.filter(l => typeof l === 'string' && l.startsWith('RECORD:'));
 
-        if (code === 0 || (effectiveIsPlaylist && recordLines.length > 0)) {
+        if (code === 0 || ((code === 101 || effectiveIsPlaylist) && recordLines.length > 0)) {
           const addedTracks = [];
 
           for (const line of recordLines) {
@@ -2011,12 +2289,31 @@ class DownloadService {
           }
 
           if (addedTracks.length === 0) {
+            const noMediaErr = 'No downloadable media found at the provided URL';
+            if (typeof onProgress === 'function') {
+              onProgress({ downloadId, percent: 100, complete: true, error: noMediaErr, status: noMediaErr });
+            }
             resolve({
               success: false,
               downloadId,
-              error: 'No downloadable media found at the provided URL'
+              error: noMediaErr
             });
             return;
+          }
+
+          if (typeof onProgress === 'function') {
+            onProgress({
+              downloadId,
+              percent: 100,
+              complete: true,
+              count: addedTracks.length,
+              trackSaved: addedTracks[0],
+              playlist: addedTracks[0]?.playlist || null,
+              speed: 'Complete',
+              status: addedTracks.length > 1
+                ? `Saved ${addedTracks.length} tracks to offline library`
+                : 'Saved track to offline library'
+            });
           }
 
           resolve({
@@ -2026,12 +2323,23 @@ class DownloadService {
             tracks: addedTracks
           });
         } else {
-          if (child._canceled) {
+          if (child._canceled || this.canceledDownloads.has(downloadId)) {
+            this.canceledDownloads.delete(downloadId);
+            if (typeof onProgress === 'function') {
+              onProgress({
+                downloadId,
+                percent: 100,
+                complete: true,
+                canceled: true,
+                error: null,
+                status: ''
+              });
+            }
             resolve({
               success: false,
               downloadId,
               canceled: true,
-              error: 'Download canceled by user'
+              error: null
             });
             return;
           }
@@ -2062,6 +2370,16 @@ class DownloadService {
             }
           }
 
+          if (typeof onProgress === 'function') {
+            onProgress({
+              downloadId,
+              percent: 100,
+              complete: true,
+              error: userMsg || 'Process exited with non-zero status',
+              status: userMsg || 'Download failed'
+            });
+          }
+
           resolve({
             success: false,
             downloadId,
@@ -2079,6 +2397,15 @@ class DownloadService {
         let userMsg = err.message;
         if (err.code === 'ENOENT') {
           userMsg = 'yt-dlp engine not found. Please ensure yt-dlp is installed on your system.';
+        }
+        if (typeof onProgress === 'function') {
+          onProgress({
+            downloadId,
+            percent: 100,
+            complete: true,
+            error: userMsg,
+            status: userMsg
+          });
         }
         resolve({
           success: false,

@@ -1,11 +1,13 @@
 name: brave-music
 base: core24
-version: '1.0.23-r'
-summary: Spotify and YouTube Music with in-app downloads
+version: '1.0.35-r'
+summary: Spotify Original Web Player, YouTube Music & Offline Downloads
 description: |
-  Brave Music is a desktop music player with embedded Spotify and YouTube Music,
-  ad blocking, a movable download control, automatic best-match audio downloads,
-  and an offline music library.
+  Brave Music is an open-source Linux desktop player built on CastLabs Chromium
+  with Widevine CDM and a compiled Rust core engine (crates/brave-music-core).
+  It embeds the Spotify Web Player and YouTube Music with Brave Shields ad
+  blocking, a floating download control, multi-download queue progress, and
+  an offline music library with MPRIS2 media controls.
 license: GPL-3.0+
 grade: stable
 confinement: strict
@@ -34,7 +36,6 @@ apps:
   brave-music:
     command: bin/brave-music-snap
     common-id: org.codemolabs.BraveMusic
-    desktop: usr/share/applications/brave-music.desktop
     command-chain:
       - snap/command-chain/gpu-2404-wrapper
       - snap/command-chain/desktop-launch
@@ -54,9 +55,8 @@ apps:
       - home
       - screen-inhibit-control
 
-# build-snap.sh creates this complete Electron app stage and packs it with
-# `snap pack`. This part lets snapcraft consume the same staged tree when it is
-# available (after `npm install` and `npm run build:snap`).
+# Install/Linux/build-snap.sh builds and stages the CastLabs Electron + Rust
+# engine app tree and packs it with `snap pack`.
 parts:
   brave-music:
     plugin: dump

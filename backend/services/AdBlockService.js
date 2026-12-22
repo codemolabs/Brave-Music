@@ -41,26 +41,38 @@ class AdBlockService {
            lower.includes('gstatic.com') ||
            lower.includes('google.com/recaptcha') ||
            lower.includes('recaptcha.net') ||
+           lower.includes('hcaptcha.com') ||
+           lower.includes('arkoselabs.com') ||
+           lower.includes('funcaptcha.com') ||
+           lower.includes('geetest.com') ||
+           lower.includes('challenges.cloudflare.') ||
+           (lower.includes('cloudflare.com') && (lower.includes('turnstile') || lower.includes('cdn-cgi'))) ||
            lower.includes('consent.google.com') ||
            lower.includes('/servicelogin') ||
            lower.includes('/signin') ||
            lower.includes('/v3/signin') ||
            lower.includes('/identifier') ||
            lower.includes('/challenge') ||
+           lower.includes('/captcha') ||
+           lower.includes('/verify') ||
+           lower.includes('/turnstile') ||
+           lower.includes('/cdn-cgi/challenge') ||
            lower.includes('/oauth') ||
            lower.includes('/auth/') ||
            lower.includes('appleid.apple.com') ||
            (lower.includes('facebook.com') && lower.includes('login')) ||
+           lower.includes('accounts.spotify.') ||
+           lower.includes('challenge.spotify.') ||
            (lower.includes('spotify.com') && (lower.includes('/login') || lower.includes('/signup') || lower.includes('/authorize')));
   }
 
-  // Attach webRequest interceptors to an Electron session using official Brave rules
+  // Attach webRequest interceptors to an Electron session using Brave rules
   attachToSession(targetSession) {
     if (!targetSession || !targetSession.webRequest) return;
 
-    // Block advertising and tracking URLs using official Brave Shields rules
+    // Block advertising and tracking URLs while preserving auth, CAPTCHA, and Spotify infra
     targetSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
-      // 1. NEVER block, cancel, or inspect any authentication or login flows
+      // 1. NEVER block, cancel, or inspect any authentication, CAPTCHA, or login flows
       if (this.isAuthUrl(details.url)) {
         return callback({ cancel: false });
       }
@@ -83,25 +95,6 @@ class AdBlockService {
       }
 
       callback({ cancel: false });
-    });
-
-    // Strip restrictive CSP, Report-Only policies & X-Frame-Options to allow fluid OTT provider embedding
-    targetSession.webRequest.onHeadersReceived((details, callback) => {
-      // 2. NEVER modify or strip CSP / security headers on authentication or login flows
-      if (this.isAuthUrl(details.url)) {
-        return callback({ responseHeaders: details.responseHeaders });
-      }
-
-      const responseHeaders = { ...details.responseHeaders };
-      delete responseHeaders['x-frame-options'];
-      delete responseHeaders['X-Frame-Options'];
-
-      delete responseHeaders['content-security-policy'];
-      delete responseHeaders['Content-Security-Policy'];
-      delete responseHeaders['content-security-policy-report-only'];
-      delete responseHeaders['Content-Security-Policy-Report-Only'];
-
-      callback({ responseHeaders });
     });
   }
 

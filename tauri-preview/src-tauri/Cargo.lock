@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "brave-music-linux-preview"
-version = "1.0.19-r"
+version = "1.0.24-r"
 dependencies = [
  "brave-music-core",
  "gtk",

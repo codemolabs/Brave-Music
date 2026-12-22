@@ -55,16 +55,57 @@ function resolveYtDlpBinary() {
   return 'yt-dlp';
 }
 
-// Locate Node JS runtime wrapper for yt-dlp EJS signature decryption
+// Locate native Node.js binary for yt-dlp EJS challenge solving (never pick shell wrappers)
 function resolveNodeBinary() {
-  const snapRoot = process.env.SNAP || '';
   const candidatePaths = [
-    snapRoot ? path.join(snapRoot, 'opt', 'brave-music', 'backend', 'bin', 'node') : null,
-    path.join(BUNDLED_BIN_DIR, 'node'),
-    '/opt/brave-music/backend/bin/node',
     '/usr/local/bin/node',
     '/usr/bin/node',
     '/bin/node'
+  ];
+
+  for (const p of candidatePaths) {
+    if (!p || !fs.existsSync(p)) continue;
+    try {
+      const fd = fs.openSync(p, 'r');
+      const head = Buffer.alloc(2);
+      fs.readSync(fd, head, 0, 2, 0);
+      fs.closeSync(fd);
+      if (head[0] === 0x23 && head[1] === 0x21) continue; // skip '#!' scripts
+      return p;
+    } catch { }
+  }
+
+  return null;
+}
+
+// Locate QuickJS binary for yt-dlp EJS challenge fallback when Node isn't available
+function resolveQjsBinary() {
+  const snapRoot = process.env.SNAP || '';
+  const candidatePaths = [
+    snapRoot ? path.join(snapRoot, 'opt', 'brave-music', 'backend', 'bin', 'qjs') : null,
+    path.join(BUNDLED_BIN_DIR, 'qjs'),
+    '/opt/brave-music/backend/bin/qjs',
+    '/usr/local/bin/qjs',
+    '/usr/bin/qjs'
+  ];
+
+  for (const p of candidatePaths) {
+    if (p && fs.existsSync(p)) return p;
+  }
+
+  return null;
+}
+
+// Locate compiled Rust core engine binary (cross-platform Linux/Windows/macOS)
+function resolveRustEngineBinary() {
+  const exe = process.platform === 'win32' ? 'brave-music-engine.exe' : 'brave-music-engine';
+  const snapRoot = process.env.SNAP || '';
+  const repoRelease = path.resolve(__dirname, '..', '..', 'crates', 'brave-music-core', 'target', 'release', exe);
+  const candidatePaths = [
+    snapRoot ? path.join(snapRoot, 'opt', 'brave-music', 'backend', 'bin', exe) : null,
+    path.join(BUNDLED_BIN_DIR, exe),
+    `/opt/brave-music/backend/bin/${exe}`,
+    repoRelease
   ];
 
   for (const p of candidatePaths) {
@@ -153,6 +194,12 @@ const config = {
     },
     get nodeBin() {
       return resolveNodeBinary();
+    },
+    get qjsBin() {
+      return resolveQjsBinary();
+    },
+    get rustEngineBin() {
+      return resolveRustEngineBinary();
     },
     get ffmpegDir() {
       return resolveFfmpegDir();

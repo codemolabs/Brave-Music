@@ -1,6 +1,6 @@
 [package]
 name = "brave-music-linux-preview"
-version = "1.0.19-r"
+version = "1.0.24-r"
 description = "Rust and Tauri Linux native stack for Brave Music"
 authors = ["Codemo Open Source Labs"]
 edition = "2021"

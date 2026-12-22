@@ -6,7 +6,7 @@
 
 **Plan owner:** Brave Music maintainers.
 
-**Current baseline:** Source version 1.0.23-r. Windows and Android builds remain future work.
+**Current baseline:** Source version 1.0.35-r (Linux `.deb` & `.snap` on CastLabs Electron `45.5.0+wvcus` + `crates/brave-music-core`). Windows and Android builds remain future work.
 
 ## 1. Executive decision
 

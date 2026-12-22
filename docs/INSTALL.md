@@ -1,252 +1,172 @@
 # Installing Brave Music (Linux)
 
-This guide provides official instructions for installing, configuring, verifying, and updating Brave Music on supported Linux environments.
+This guide covers installing, running, verifying, and updating Brave Music on supported Linux (`amd64`) environments.
 
 ---
 
-## Current and planned targets
+## Current and Planned Targets
 
-The current installed and packaged target is Linux `amd64`. Other Linux distributions may work with the Debian package, but each needs validation before being called supported. Windows and Android are future targets; no Windows installer or Android APK is released yet.
+The current packaged target is Linux `amd64` (Debian `.deb` and Ubuntu Snap `.snap`). Other Linux distributions may work after validation of GTK, NSS, ALSA/PipeWire, and AppArmor dependencies. Windows and Android remain planned future targets with no released installer or APK yet.
 
-| Platform | Minimum Version | Official Installation Package | Status |
+| Platform | Runtime Stack | Official Package | Status |
 | :--- | :--- | :--- | :--- |
-| **Linux x86_64 / amd64** | Distribution support depends on required GTK, NSS, and audio libraries | Debian package (`.deb`) | Current target |
-| **Windows x64** | To be selected before first Windows release | Planned installer | Planned; not yet verified |
-| **Android** | Minimum API level to be selected before first APK | Planned Tauri APK | Planned; not yet verified |
+| **Linux x86_64 / amd64** | CastLabs Electron `45.5.0+wvcus` + Rust `brave-music-engine` | `.deb` / `.snap` / `@codemolabs/brave-music` | Current release (`v1.0.35-r`) |
+| **Windows x64** | Planned CastLabs Electron desktop target | Planned installer | Planned; not yet released |
+| **Android** | Planned Tauri v2 + Android System WebView target | Planned APK | Planned; not yet released |
 
-Desktop dependency boundary: Linux and Windows share the pinned CastLabs Electron runtime. Linux-only D-Bus/MPRIS and bundled Linux executables stay out of Windows packages. Android uses Tauri, Android System WebView, and Android-native storage/media dependencies; it does not use Electron or Linux binaries.
-
----
-
-## 1. Installing on Linux via npm (GitHub Packages)
-
-Brave Music is published to GitHub Packages as [**`@codemolabs/brave-music`**](https://github.com/orgs/codemolabs/packages/npm/package/brave-music).
-
-> [!NOTE]
-> The npm desktop package targets Linux and Windows only. Android is built separately through the Tauri/Android toolchain. Windows packaging and Android support are still planned.
-
-### Step 1: Configure npm Registry
-Configure npm to route the `@codemolabs` scope to GitHub Packages:
-```bash
-npm config set @codemolabs:registry https://npm.pkg.github.com
-```
-
-### Step 2: Authenticate with GitHub Packages
-GitHub Packages requires an authenticated token for package requests. You will need a GitHub Personal Access Token (classic) with `read:packages` scope:
-
-**Method A: npm config set (Recommended)**
-```bash
-npm config set //npm.pkg.github.com/:_authToken YOUR_GITHUB_PAT
-```
-
-**Method B: Interactive npm login**
-```bash
-npm login --registry=https://npm.pkg.github.com --scope=@codemolabs
-# Username: <your-github-username>
-# Password: <your-personal-access-token-with-read:packages>
-```
-
-**Method C: User .npmrc file**
-Append the following line to `~/.npmrc`:
-```bash
-echo "//npm.pkg.github.com/:_authToken=YOUR_GITHUB_PAT" >> ~/.npmrc
-```
-
-### Step 3: Install Globally or Run via npx
-Install globally:
-```bash
-npm install -g @codemolabs/brave-music
-brave-music
-```
-
-Or run directly with npx without installing globally:
-```bash
-npx @codemolabs/brave-music
-```
+Desktop dependency boundary: Linux and Windows desktop plans share CastLabs Electron (`45.5.0+wvcus`). Linux-only D-Bus/MPRIS and Linux ELF binaries (`backend/bin/`) stay out of Windows and Android targets.
 
 ---
 
-## 2. Installing on Linux via Debian Package (`.deb`)
+## 1. Installing on Linux via Debian Package (`.deb` — Recommended)
 
-The standalone Debian package installs Brave Music with its embedded Chromium player, system menu entry, desktop shortcut, native audio libraries, and launcher.
+The `.deb` package installs Brave Music with its CastLabs Chromium + Widevine runtime, compiled Rust `brave-music-engine`, bundled downloader tools (`backend/bin/`), desktop launcher entry, and Ubuntu AppArmor user namespace profile (`postinst`).
 
-### Step 1: Build the Package
-Build the current source tree locally:
+### Option A: Install Prebuilt `.deb` from GitHub Releases
+```bash
+wget https://github.com/codemolabs/Brave-Music/releases/download/v1.0.35-r/brave-music_1.0.35-r_amd64.deb
+sudo apt install ./brave-music_1.0.35-r_amd64.deb
+```
+
+### Option B: Build `.deb` Locally from Source
 ```bash
 npm install
+npm test
 npm run build:deb
+sudo apt install ./Install/Linux/brave-music_1.0.35-r_amd64.deb
 ```
 
-### Step 2: Install Package via APT
-Use `apt install` so that any missing distribution dependencies are automatically resolved:
-```bash
-sudo apt install ./Install/Linux/brave-music_1.0.23-r_amd64.deb
-```
-
-### Step 3: Launch Brave Music
-- **From Application Menu**: Search for **Brave Music** in your desktop launcher (GNOME, KDE Plasma, XFCE, Cinnamon).
-- **From Terminal**:
+### Launch Brave Music
+- **Application Menu**: Search for **Brave Music** in GNOME, KDE Plasma, XFCE, or Cinnamon.
+- **Terminal**:
   ```bash
   brave-music
   ```
 
 ---
 
-## 2B. Installing on Linux via Ubuntu Snap (`.snap`)
+## 2. Installing on Linux via Ubuntu Snap (`.snap`)
 
-Brave Music provides an official Snapcraft configuration (`snap/snapcraft.yaml`) and standalone `.snap` package for Ubuntu and all `snapd`-enabled Linux distributions.
+Brave Music provides an automated Electron + Rust Snap builder (`Install/Linux/build-snap.sh` and `snap/snapcraft.yaml`) targeting `core24` with `browser-support`, `desktop`, `audio-playback`, `mpris`, `network`, and `home` interfaces.
 
-### Step 1: Download or Build the Snap Package
-Download the latest `.snap` package from GitHub Releases:
-```bash
-wget https://github.com/codemolabs/Brave-Music/releases/latest/download/brave-music_1.0.19-r_amd64.snap
-```
-Or build it locally from source:
-```bash
-npm run build:snap
-```
-
-### Step 2: Install the Snap Package
-Install the standalone `.snap` archive:
-```bash
-sudo snap install --dangerous ./brave-music_1.0.19-r_amd64.snap
-```
-Once published on the Ubuntu Snap Store, install directly via:
+### Install from Ubuntu Snap Store
 ```bash
 sudo snap install brave-music
 ```
 
-### Step 3: Launch Brave Music (Snap)
+### Or Install Standalone `.snap` Package
+Download from GitHub Releases or build locally (`npm run build:snap`):
+```bash
+wget https://github.com/codemolabs/Brave-Music/releases/download/v1.0.35-r/brave-music_1.0.35-r_amd64.snap
+sudo snap install --dangerous ./brave-music_1.0.35-r_amd64.snap
+```
+
+### Launch Brave Music (Snap)
 ```bash
 snap run brave-music
-# or simply:
-brave-music
 ```
 
 ### Publishing to Ubuntu Snap Store (Maintainers)
-Following the [Official Snapcraft Publishing Guide](https://ubuntu.com/docs/snapcraft/latest/how-to/publishing/authenticate-and-upload-a-snap/):
 ```bash
-# 1. Authenticate with your Ubuntu One developer account
+# Authenticate with Ubuntu One developer account
 snapcraft login
 
-# 2. Register the snap name (one-time)
-snapcraft register brave-music
-
-# 3.Upload and release to the stable channel
-snapcraft upload --release=stable Install/Linux/brave-music_1.0.19-r_amd64.snap
+# Upload and release to the stable channel
+snapcraft upload --release=stable Install/Linux/brave-music_1.0.35-r_amd64.snap
 ```
+> [!NOTE]
+> If `/home/$USER` has permissive permissions causing Python `platformdirs` to reject the default Snapcraft cache directory, set a private cache path before uploading: `mkdir -p -m 700 /tmp/sc-cache && XDG_CACHE_HOME=/tmp/sc-cache snapcraft upload --release=stable Install/Linux/brave-music_1.0.35-r_amd64.snap`.
 
 ---
 
-## 3. Directory Layout and File System Placement
+## 3. Installing on Linux via npm (GitHub Packages)
 
-When installed via package, Brave Music adheres to Linux Filesystem Hierarchy Standards (FHS):
+Brave Music is published to GitHub Packages as [**`@codemolabs/brave-music`**](https://github.com/orgs/codemolabs/packages/npm/package/brave-music).
 
-| Target Path | Function |
-| :--- | :--- |
-| `/opt/brave-music/` | Application root, main process, backend services, and bundled binaries (`backend/bin/`) |
-| `/opt/brave-music/backend/bin/` | Self-contained `yt-dlp` (`yt_dlp_ejs`), `node` JS runtime wrapper, `ffmpeg`, `ffprobe`, and shared audio libraries |
-| `/opt/brave-music/run.sh` | Hardened startup script configuring library paths and runtime flags |
-| `/usr/bin/brave-music` | System-wide execution symlink callable from any terminal (or `/snap/bin/brave-music` for Snap) |
-| `/usr/share/applications/brave-music.desktop` | Desktop entry file registering audio categories and `StartupWMClass=brave-music` grouping |
-| `/usr/share/pixmaps/brave-music.png` | System pixmap application icon |
-| `/usr/share/icons/hicolor/<size>/apps/brave-music.png` | Multi-resolution bitmap icons (16x16 up to 512x512) |
-| `/usr/share/icons/hicolor/scalable/apps/brave-music.svg` | Scalable vector application icon |
-| `~/.config/brave-music/` | User application profile, `persist:bravemusic` browser memory, Widevine CDM, and session data |
-| `~/.local/share/brave-music/` | Offline `library.json`, settings, and downloaded media collections (default `$HOME/Music` or Downloads dir) |
+1. Route `@codemolabs` to GitHub Packages and configure a GitHub PAT with `read:packages`:
+   ```bash
+   npm config set @codemolabs:registry https://npm.pkg.github.com
+   npm config set //npm.pkg.github.com/:_authToken YOUR_GITHUB_PAT
+   ```
+2. Run directly or install globally:
+   ```bash
+   npx @codemolabs/brave-music
+   # or
+   npm install -g @codemolabs/brave-music && brave-music
+   ```
 
 ---
 
-## 4. Running from Source (Developer Installation)
+## 4. Running from Source (Developer Setup)
 
-If you are developing or testing without system installation:
-
-### Step 1: Install Rust & WebKitGTK Build Dependencies (Tauri preview)
-Ensure `cargo`, `rustc`, and system WebKitGTK 4.1 development headers are installed:
+### System Prerequisites (Ubuntu / Debian)
 ```bash
 sudo apt update
-sudo apt install -y cargo rustc libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev python3
+sudo apt install -y nodejs npm cargo rustc libgtk-3-dev libnss3 libasound2t64 libgbm1 python3 python3-pil
 ```
+*(Node.js `>= 22.12.0` is specified in `package.json`.)*
 
-### Step 2: Clone Repository
+### Clone, Test, Build Rust Core, and Launch
 ```bash
 git clone git@github.com:codemolabs/Brave-Music.git
 cd Brave-Music
-```
-
-### Step 3: Build & Start Native Desktop Client
-```bash
-./run.sh
-```
-Or build directly with Cargo:
-```bash
-cargo build --release --manifest-path tauri-preview/src-tauri/Cargo.toml
+npm install
+npm test
+npm run build:rust
+npm start
 ```
 
 ---
 
-## 5. Runtime Environment Options
+## 5. Directory Layout and File System Placement
 
-The optional Tauri preview uses Rust, Tauri v2, and Linux WebKitGTK 4.1 (`brave-music-linux-preview`). The installed Linux `.deb` uses the CastLabs Chromium desktop runtime so Spotify can use its protected web player inside Brave Music.
+When installed via `.deb`, Brave Music places files at:
 
-| Environment Variable | Purpose | Usage Example |
-| :--- | :--- | :--- |
-| `WEBKIT_FORCE_COMPOSITING_MODE=1` | Enables hardware-accelerated WebKitGTK compositing | `WEBKIT_FORCE_COMPOSITING_MODE=1 brave-music` |
-| `WEBKIT_DISABLE_DMABUF_RENDERER=1` | Fallback software compositing on older GPUs | `WEBKIT_DISABLE_DMABUF_RENDERER=1 brave-music` |
-
----
-
-## 6. Updating Brave Music
-
-If installed via the official Ubuntu Snap Store:
-```bash
-sudo snap refresh brave-music
-```
-
-If installed via Debian package (`.deb`):
-```bash
-sudo apt update
-sudo apt install --only-upgrade ./brave-music_<new_version>_amd64.deb
-```
-Or if installed via npm:
-```bash
-npm update -g @codemolabs/brave-music
-```
+| Path | Purpose |
+| :--- | :--- |
+| `/opt/brave-music/` | Application entry (`main.js`, `preload.js`), CastLabs Chromium (`electron/brave-music`), `src/`, `backend/` |
+| `/opt/brave-music/backend/bin/` | `brave-music-engine` (Rust core binary), `yt-dlp`, `qjs`, `node` wrapper, `ffmpeg`, `ffprobe`, and bundled `libav*`/`libsw*` libs |
+| `/opt/brave-music/run.sh` | Startup script clearing `ELECTRON_RUN_AS_NODE`, setting `PATH`/`LD_LIBRARY_PATH`, and passing `--class=brave-music` |
+| `/etc/apparmor.d/brave-music` | AppArmor `userns` profile configured during `.deb` `postinst` |
+| `/usr/bin/brave-music` | System-wide launcher calling `/opt/brave-music/run.sh` |
+| `/usr/share/applications/brave-music.desktop` | Desktop menu registration with `StartupWMClass=brave-music` |
+| `/usr/share/icons/hicolor/<size>/apps/brave-music.png` | Multi-resolution app icons (`16x16` through `512x512`) and scalable `.svg` |
+| `~/.config/brave-music/` | Browser session partition (`persist:bravemusic`), Widevine CDM component data, and saved settings |
+| `~/.local/share/brave-music/` | Local `library.json`, `settings.json`, `thumbnails/`, and `downloads/` (override via `BRAVE_MUSIC_DATA_DIR`) |
 
 ---
 
-## 7. Uninstallation and System Cleanup
+## 6. Updating and Uninstalling
 
-### Standard Removal
-To remove the application via Snap:
+### Update
+- **Debian (`.deb`)**: `sudo apt install ./brave-music_1.0.35-r_amd64.deb`
+- **Ubuntu Snap**: `sudo snap refresh brave-music`
+- **npm**: `npm update -g @codemolabs/brave-music`
+
+### Uninstall (Keeping Local Downloads)
 ```bash
+# Debian package
+sudo apt remove brave-music
+
+# Ubuntu Snap
 sudo snap remove brave-music
 ```
-To remove via APT while retaining your local offline music downloads and playlists:
-```bash
-sudo apt remove brave-music
-```
-Or if installed via npm:
-```bash
-npm uninstall -g @codemolabs/brave-music
-```
 
-### Complete Purge
-To completely purge application files, configuration, and cache:
+### Complete Purge (Removes Config & Local Browser Partition)
 ```bash
 sudo apt purge brave-music
 rm -rf ~/.config/brave-music
-rm -rf ~/.config/musikcube
 ```
+> Your downloaded audio files under `~/.local/share/brave-music/downloads/` are preserved unless you remove `~/.local/share/brave-music` explicitly.
 
 ---
 
-## 8. Troubleshooting Matrix
+## 7. Troubleshooting
 
-| **Issue** | **Root Cause** | **Resolution** |
+| Issue | Root Cause | Resolution |
 | :--- | :--- | :--- |
-| **Spotify playback or sign-in fails** | The app may still be using an older WebKit-based package, or the Widevine component has not finished installing | Update to the Chromium-based `.deb`, open Spotify sign-in from the account icon, then retry playback after component setup finishes. |
-| **YouTube Music sign-in issues** | Google login may reject an embedded browser or the host browser profile may be isolated | Use the in-app secure sign-in window from the account icon. The signed-in browser session is shared with the YouTube Music player. |
-| **Personalized Spotify Mix fails to extract tracks** | Private/personalized Mix (`Daily Mix`, `Blend`, `Daylist`) requires Spotify session auth | Sign in to Spotify via the Person icon modal or import `cookies.json` so `sp_dc` authenticates Spotify Pathfinder resolution. |
-| **Offline download fails or stops cleanly** | Temporary CDN/YouTube client block or low disk space | Brave Music bundles self-contained `yt-dlp` and `ffmpeg` under `backend/bin/` (no Electron/system `yt-dlp` needed). Retry or update Brave Music (`sudo snap refresh brave-music`). |
-| **No audio output from offline player** | Sound daemon sink muted or inactive | Verify sound server: `wpctl status` (PipeWire) or `pactl info` (PulseAudio). Ensure volume is above 0 in `alsamixer`. |
+| **Spotify shows "Playback of protected content is not enabled"** | Widevine CDM is still initializing on first launch, or browser DRM permissions were disabled | Open the top-right Browser Settings menu to verify DRM/audio permissions, wait a few seconds after launch (`node test-widevine-ready.js` verifies CDM locally), then reload the Spotify tab. |
+| **Google / YouTube Music sign-in rejects embedded browser** | Google checks embedded sign-in environments | Click the top-right Person icon (`#btn-auth-sync`) to sign in via Brave Music's isolated Chrome CDP sign-in flow (`YTMDevtoolsAuthService`), which transfers authenticated cookies into `persist:bravemusic`. |
+| **Personalized Spotify Mix fails to list tracks** | Personalized mixes (`Daily Mix`, `Daylist`) require Spotify `sp_dc` session auth | Sign in to Spotify via the Person icon modal so Pathfinder requests use your `sp_dc` cookie. |
+| **Offline download fails or QuickJS/yt-dlp missing** | Temporary network/upstream rate limit or corrupted local download | Brave Music bundles self-contained `yt-dlp`, `qjs`, and `ffmpeg` under `backend/bin/`. Check disk space (`>= 35 MB`) and retry. |
+| **No audio output** | Audio server muted or inactive | Check `wpctl status` (PipeWire) or `pactl info` (PulseAudio). |

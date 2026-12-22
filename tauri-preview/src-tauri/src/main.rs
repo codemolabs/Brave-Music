@@ -28,6 +28,7 @@ static YT_AUTH_COOKIE_HINT: AtomicBool = AtomicBool::new(false);
 static SP_AUTH_COOKIE_HINT: AtomicBool = AtomicBool::new(false);
 static WINDOW_ALWAYS_ON_TOP: AtomicBool = AtomicBool::new(false);
 static WINDOW_DECORATED: AtomicBool = AtomicBool::new(false);
+static PERMISSIONS_POPUP_OPEN: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 thread_local! {
     static ACTIVE_WINDOW_MENU: std::cell::RefCell<Option<gtk::Menu>> = const { std::cell::RefCell::new(None) };
@@ -41,6 +42,7 @@ static SPOTIFY_BRIDGE_ACTIVE_PID: LazyLock<Mutex<Option<u32>>> = LazyLock::new(|
 static ACTIVE_CHILD_PIDS: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static CACHED_JS_RUNTIME: OnceLock<Option<String>> = OnceLock::new();
 static CACHED_FFMPEG_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+static CACHED_DOWNLOAD_FFMPEG: OnceLock<(Option<PathBuf>, bool)> = OnceLock::new();
 
 struct ActiveDownloadProcess {
     pid: u32,
@@ -112,6 +114,7 @@ const EMPTY_1PX_GIF: [u8; 43] = [
 const CHROME_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SHIELDS_SCRIPT: &str = include_str!("../../../src/js/webview-shields.js");
+const PROVIDER_DOWNLOAD_FLOAT_SCRIPT: &str = include_str!("../../../src/js/provider-download-float.js");
 
 const GUEST_ERROR_CAPTURE_SCRIPT: &str = r#"
 (() => {
@@ -1506,6 +1509,10 @@ enum GuestBridgeCommand {
     },
     SpotifyControl(String),
     SpotifyDownload(String),
+    ProviderDownload(DownloadParams),
+    ProviderCancel(String),
+    OpenDownloadsTab,
+    DismissPopups,
 }
 
 fn normalize_dom_queue_items(items: &[Value], fallback_url: &str, fallback_art: &str) -> Vec<Value> {
@@ -1607,6 +1614,19 @@ fn parse_brave_guest_command(raw: &str) -> Option<GuestBridgeCommand> {
                 .trim()
                 .to_string(),
         )),
+        "provider_download" => {
+            let params = serde_json::from_value::<DownloadParams>(parsed).ok()?;
+            if params.url.trim().is_empty() {
+                return None;
+            }
+            Some(GuestBridgeCommand::ProviderDownload(params))
+        }
+        "provider_cancel" => parsed
+            .get("downloadId")
+            .and_then(|v| v.as_str())
+            .map(|id| GuestBridgeCommand::ProviderCancel(id.trim().to_string())),
+        "open_downloads_tab" => Some(GuestBridgeCommand::OpenDownloadsTab),
+        "dismiss_popups" => Some(GuestBridgeCommand::DismissPopups),
         _ => None,
     }
 }
@@ -1654,7 +1674,33 @@ fn handle_brave_guest_command(app: &AppHandle, label: &str, cmd: GuestBridgeComm
             } else {
                 url
             };
-            let _ = app.emit("spotify-bridge-download", serde_json::json!({ "url": dl_url }));
+            if let Some(sp_wv) = app.get_webview("spotify-webview") {
+                if let Ok(json_url) = serde_json::to_string(&serde_json::json!({ "url": dl_url })) {
+                    let _ = sp_wv.eval(&format!(
+                        "if(window.__braveOpenDownloadFloat){{window.__braveOpenDownloadFloat({json_url});}}"
+                    ));
+                }
+            }
+        }
+        GuestBridgeCommand::ProviderDownload(params) => {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = start_download(app_clone, params).await;
+            });
+        }
+        GuestBridgeCommand::ProviderCancel(download_id) => {
+            if !download_id.is_empty() {
+                let _ = cancel_download(app.clone(), download_id);
+            }
+        }
+        GuestBridgeCommand::OpenDownloadsTab => {
+            let _ = app.emit("navigate-to-downloads", serde_json::json!({}));
+            let _ = switch_tab(app.clone(), "downloads-view".to_string());
+        }
+        GuestBridgeCommand::DismissPopups => {
+            if PERMISSIONS_POPUP_OPEN.load(Ordering::SeqCst) {
+                let _ = set_permissions_popup_visible(app, false, None);
+            }
         }
     }
 }
@@ -1978,6 +2024,7 @@ fn apply_webkit_platform_settings(
                                 .unwrap_or_else(|| u.to_string())
                         })
                         .unwrap_or_else(|| "this site".to_string());
+                    let _ = set_permissions_popup_visible(app_handle, true, Some(label));
                     let _ = app_handle.emit(
                         "browser-permission-prompt",
                         serde_json::json!({
@@ -2498,10 +2545,11 @@ async fn get_library(app: AppHandle) -> Result<LibraryDocument, String> {
         let path = app_library_path(&app)?;
         if !path.exists() {
             if let Ok(imported) = import_legacy_library(app.clone()) {
-                return Ok(imported);
+                let _ = imported;
             }
         }
-        read_library(&app)
+        let (doc, _) = sync_library_with_disk(&app)?;
+        Ok(doc)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2530,53 +2578,404 @@ fn import_legacy_library(app: AppHandle) -> Result<LibraryDocument, String> {
     }
 }
 
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn is_ephemeral_test_downloads_path(path: &str) -> bool {
+    let norm = path.trim();
+    norm.starts_with("/tmp/bm-") || norm.starts_with("/tmp/brave-music-test")
+}
+
+fn default_user_downloads_dir(app: &AppHandle) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(h) = user_home_dir() {
+            return h.join(".local/share/brave-music/downloads");
+        }
+    }
+    app.path()
+        .app_data_dir()
+        .map(|p| p.join("downloads"))
+        .or_else(|_| app.path().download_dir().map(|p| p.join("Brave Music")))
+        .unwrap_or_else(|_| PathBuf::from("downloads"))
+}
+
 fn get_user_downloads_dir(app: &AppHandle) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = user_home_dir();
     let legacy_data_dir = home.as_ref().map(|h| h.join(".local/share/brave-music"));
 
-    // 1. Check legacy settings.json
+    // 1. Check legacy settings.json (ignoring stale /tmp/bm-* E2E paths)
     if let Some(ref dir) = legacy_data_dir {
         let settings_path = dir.join("settings.json");
         if let Ok(bytes) = fs::read(&settings_path) {
-            if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
-                if let Some(d) = val.get("downloadsDir").and_then(|v| v.as_str()) {
-                    let pb = PathBuf::from(d);
-                    if pb.exists() && pb.is_dir() {
-                        return pb;
+            if let Ok(mut val) = serde_json::from_slice::<Value>(&bytes) {
+                if let Some(d) = val.get("downloadsDir").and_then(|v| v.as_str()).map(str::to_owned) {
+                    if is_ephemeral_test_downloads_path(&d) {
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.remove("downloadsDir");
+                        }
+                        if let Ok(data) = serde_json::to_vec_pretty(&val) {
+                            let _ = fs::write(&settings_path, data);
+                        }
+                    } else {
+                        let pb = PathBuf::from(d);
+                        if pb.exists() && pb.is_dir() {
+                            return pb;
+                        }
                     }
                 }
             }
         }
     }
 
-    // 2. Check preview settings.json
+    // 2. Check app_data_dir settings.json
     if let Ok(app_dir) = app.path().app_data_dir() {
         let settings_path = app_dir.join("settings.json");
         if let Ok(bytes) = fs::read(&settings_path) {
             if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
                 if let Some(d) = val.get("downloadsDir").and_then(|v| v.as_str()) {
-                    let pb = PathBuf::from(d);
-                    if pb.exists() && pb.is_dir() {
-                        return pb;
+                    if !is_ephemeral_test_downloads_path(d) {
+                        let pb = PathBuf::from(d);
+                        if pb.exists() && pb.is_dir() {
+                            return pb;
+                        }
                     }
                 }
             }
         }
     }
 
-    // 3. Fallback to legacy downloads dir
-    if let Some(ref h) = home {
-        let leg = h.join(".local/share/brave-music/downloads");
-        if leg.exists() {
-            return leg;
+    // 3. Persistent default downloads folder
+    let default_dir = default_user_downloads_dir(app);
+    let _ = fs::create_dir_all(&default_dir);
+    default_dir
+}
+
+fn scan_downloads_disk_entries(downloads_dir: &std::path::Path, skip_fresh_secs: Option<u64>) -> Vec<brave_music_core::library::DiskFileEntry> {
+    let mut entries = Vec::new();
+    let Ok(read_dir) = fs::read_dir(downloads_dir) else {
+        return entries;
+    };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    for dir_entry in read_dir.flatten() {
+        let Ok(meta) = dir_entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(filename) = dir_entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let modified_unix_secs = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Some(window) = skip_fresh_secs {
+            if now_secs.saturating_sub(modified_unix_secs) < window {
+                // Skip brand-new files written during an active download so we don't race yt-dlp move/tagging.
+                continue;
+            }
+        }
+        entries.push(brave_music_core::library::DiskFileEntry {
+            filename,
+            size_bytes: meta.len(),
+            modified_unix_secs,
+        });
+    }
+    entries
+}
+
+fn probe_media_duration_secs(path: &std::path::Path) -> u64 {
+    let ffprobe_bin = find_binary_on_path("ffprobe").or_else(|| resolve_bundled_bin("ffprobe"));
+    ffprobe_bin
+        .as_ref()
+        .and_then(|probe| {
+            std::process::Command::new(probe)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                ])
+                .arg(path)
+                .output()
+                .ok()
+        })
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .map(|d| d.round().max(0.0) as u64)
+        .unwrap_or(0)
+}
+
+fn sync_library_with_disk(
+    app: &AppHandle,
+) -> Result<(LibraryDocument, brave_music_core::library::ReconcileReport), String> {
+    let downloads_dir = get_user_downloads_dir(app);
+    let _ = fs::create_dir_all(&downloads_dir);
+    let disk_entries = scan_downloads_disk_entries(&downloads_dir, None);
+
+    // Also include files present in fallback locations when reconciling deletion checks so existing legacy files aren't pruned.
+    let mut all_entries = disk_entries;
+    let legacy_dir = user_home_dir().map(|h| h.join(".local/share/brave-music/downloads"));
+    if let Some(ref legacy) = legacy_dir {
+        if *legacy != downloads_dir && legacy.is_dir() {
+            for e in scan_downloads_disk_entries(legacy, None) {
+                if !all_entries.iter().any(|x| x.filename == e.filename) {
+                    all_entries.push(e);
+                }
+            }
         }
     }
 
-    // 4. Fallback to app_data_dir downloads
-    app.path()
-        .app_data_dir()
-        .map(|p| p.join("downloads"))
-        .unwrap_or_else(|_| PathBuf::from("downloads"))
+    let mut document = read_library(app)?;
+    let mut report = document.reconcile_with_disk(&all_entries);
+    if !report.added_filenames.is_empty() {
+        for track in &mut document.tracks {
+            let is_local = track.get("source").and_then(Value::as_str) == Some("local");
+            let dur = track.get("duration").and_then(Value::as_u64).unwrap_or(0);
+            if is_local && dur == 0 {
+                if let Some(fname) = track.get("filename").and_then(Value::as_str) {
+                    let primary = downloads_dir.join(fname);
+                    let candidate = if primary.is_file() {
+                        Some(primary)
+                    } else {
+                        legacy_dir.as_ref().map(|d| d.join(fname)).filter(|p| p.is_file())
+                    };
+                    if let Some(file_path) = candidate {
+                        let probed = probe_media_duration_secs(&file_path);
+                        if probed > 0 {
+                            if let Some(obj) = track.as_object_mut() {
+                                obj.insert("duration".to_string(), Value::from(probed));
+                                report.changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if report.changed {
+        write_library(app, &document)?;
+    }
+    Ok((document, report))
+}
+
+fn start_downloads_folder_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_snapshot: Vec<(String, u64)> = Vec::new();
+        let mut last_dir: PathBuf = PathBuf::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if APP_SHUTTING_DOWN.load(Ordering::SeqCst) {
+                break;
+            }
+            let has_active_dl = ACTIVE_DOWNLOADS
+                .lock()
+                .map(|m| !m.is_empty())
+                .unwrap_or(false);
+            if has_active_dl {
+                continue;
+            }
+            let dir = get_user_downloads_dir(&app);
+            let mut snap: Vec<(String, u64)> = scan_downloads_disk_entries(&dir, None)
+                .into_iter()
+                .map(|e| (e.filename, e.size_bytes))
+                .collect();
+            snap.sort();
+            if dir != last_dir || snap != last_snapshot {
+                last_dir = dir;
+                last_snapshot = snap;
+                if let Ok((_, report)) = sync_library_with_disk(&app) {
+                    if report.changed {
+                        let _ = app.emit(
+                            "library-updated",
+                            serde_json::json!({
+                                "status": "disk_synced",
+                                "removedIds": report.removed_ids,
+                                "added": report.added_filenames,
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[tauri::command]
+async fn get_downloads_info(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = get_user_downloads_dir(&app);
+        let _ = fs::create_dir_all(&dir);
+        let (doc, _) = sync_library_with_disk(&app)?;
+        let total_size_bytes: u64 = doc
+            .tracks
+            .iter()
+            .filter_map(|t| t.get("sizeBytes").and_then(Value::as_u64))
+            .sum();
+        Ok(serde_json::json!({
+            "downloadsDir": dir.to_string_lossy().to_string(),
+            "trackCount": doc.tracks.len(),
+            "playlistCount": doc.playlists.len(),
+            "totalSizeBytes": total_size_bytes,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn reset_download_folder(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(h) = user_home_dir() {
+            let settings_path = h.join(".local/share/brave-music/settings.json");
+            if let Ok(bytes) = fs::read(&settings_path) {
+                if let Ok(mut val) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.remove("downloadsDir");
+                    }
+                    if let Ok(data) = serde_json::to_vec_pretty(&val) {
+                        let _ = fs::write(&settings_path, data);
+                    }
+                }
+            }
+        }
+        let dir = default_user_downloads_dir(&app);
+        let _ = fs::create_dir_all(&dir);
+        let _ = sync_library_with_disk(&app);
+        let _ = app.emit("library-updated", serde_json::json!({ "status": "folder_reset" }));
+        Ok(serde_json::json!({
+            "success": true,
+            "downloadsDir": dir.to_string_lossy().to_string(),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_local_files(app: AppHandle) -> Result<Value, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter(
+            "Audio & Video",
+            &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "mp4", "webm", "mkv"],
+        )
+        .blocking_pick_files();
+
+    let Some(files) = picked else {
+        return Ok(serde_json::json!({ "success": false, "canceled": true, "imported": 0 }));
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads_dir = get_user_downloads_dir(&app);
+        let _ = fs::create_dir_all(&downloads_dir);
+        let ffprobe_bin = find_binary_on_path("ffprobe").or_else(|| resolve_bundled_bin("ffprobe"));
+        let mut doc = read_library(&app)?;
+        let mut added = Vec::new();
+
+        for fp in files {
+            let Ok(src_path) = fp.into_path() else {
+                continue;
+            };
+            if !src_path.is_file() {
+                continue;
+            }
+            let Some(orig_name) = src_path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                continue;
+            };
+            let ext = src_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let mut dest_name = orig_name.clone();
+            let mut dest_path = downloads_dir.join(&dest_name);
+            if src_path.canonicalize().ok() != dest_path.canonicalize().ok() {
+                if dest_path.exists() {
+                    let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+                    dest_name = format!("{stem}_{}.{}", &uuid::Uuid::new_v4().to_string()[..6], ext);
+                    dest_path = downloads_dir.join(&dest_name);
+                }
+                if fs::copy(&src_path, &dest_path).is_err() {
+                    continue;
+                }
+            }
+
+            let size_bytes = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+            let duration_sec: u64 = ffprobe_bin
+                .as_ref()
+                .and_then(|probe| {
+                    std::process::Command::new(probe)
+                        .args([
+                            "-v",
+                            "error",
+                            "-show_entries",
+                            "format=duration",
+                            "-of",
+                            "default=noprint_wrappers=1:nokey=1",
+                        ])
+                        .arg(&dest_path)
+                        .output()
+                        .ok()
+                })
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .map(|d| d.max(0.0).round() as u64)
+                .unwrap_or(0);
+
+            let stem = dest_path.file_stem().and_then(|s| s.to_str()).unwrap_or(&dest_name).replace('_', " ");
+            let (title, artist) = if let Some((a, t)) = stem.split_once(" - ") {
+                (t.trim().to_string(), a.trim().to_string())
+            } else {
+                (stem.trim().to_string(), "Local File".to_string())
+            };
+
+            let track_id = format!("import_{}", &uuid::Uuid::new_v4().to_string()[..8]);
+            let new_track = serde_json::json!({
+                "id": track_id,
+                "originalId": title,
+                "title": title,
+                "artist": artist,
+                "album": "Local Files",
+                "duration": duration_sec,
+                "thumbnail": "",
+                "filename": dest_name,
+                "format": ext.to_ascii_uppercase(),
+                "source": "local",
+                "sizeBytes": size_bytes,
+                "addedAt": current_timestamp_str(),
+                "playlist": Value::Null
+            });
+            doc.add_track(new_track.clone());
+            added.push(new_track);
+        }
+
+        if !added.is_empty() {
+            write_library(&app, &doc)?;
+            let _ = app.emit("library-updated", serde_json::json!({ "status": "imported", "count": added.len() }));
+        }
+
+        Ok(serde_json::json!({
+            "success": !added.is_empty(),
+            "imported": added.len(),
+            "tracks": added,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn spotify_bridge_cache_dir(app: &AppHandle) -> PathBuf {
@@ -2852,6 +3251,7 @@ fn ensure_spotify_webview_on_main_thread(app: &AppHandle) {
         .initialization_script(GUEST_ERROR_CAPTURE_SCRIPT)
         .initialization_script(SHIELDS_SCRIPT)
         .initialization_script(SPOTIFY_NAVBAR_FIX_SCRIPT)
+        .initialization_script(PROVIDER_DOWNLOAD_FLOAT_SCRIPT)
         .on_navigation(move |nav_url| {
             record_webview_url(&app_handle_for_spotify_nav, "spotify-webview", nav_url.as_str());
             sync_webview_session_if_landed(&app_handle_for_spotify_nav, "spotify", "spotify-webview", nav_url.as_str());
@@ -2900,7 +3300,10 @@ fn ensure_spotify_webview_on_main_thread(app: &AppHandle) {
                 SP_AUTH_COOKIE_HINT.store(true, Ordering::Relaxed);
             }
             #[cfg(target_os = "linux")]
-            attach_pending_linux_overlay_children(&window);
+            {
+                tag_linux_overlay_child_name(&window, "spotify-webview");
+                attach_pending_linux_overlay_children(&window);
+            }
         }
         Err(e) => {
             eprintln!("[Tauri lazy] Failed to add spotify-webview: {e:?}");
@@ -2938,6 +3341,38 @@ fn apply_linux_overlay_child_margins(widget: &gtk::Widget, edge: i32) {
 }
 
 #[cfg(target_os = "linux")]
+fn apply_linux_permissions_popover_layout(window: &Window, widget: &gtk::Widget, edge: i32) {
+    let pop_w = 352;
+    let (win_w, win_h) = window
+        .inner_size()
+        .ok()
+        .map(|s| {
+            let scale = window.scale_factor().unwrap_or(1.0);
+            (
+                (s.width as f64 / scale).round() as i32,
+                (s.height as f64 / scale).round() as i32,
+            )
+        })
+        .unwrap_or((1100, 700));
+    let pop_h = (win_h - 76).clamp(360, 564);
+    let margin_end = edge + 12;
+    let margin_top = 62;
+    let margin_start = (win_w - pop_w - margin_end).max(8);
+    let margin_bottom = (win_h - margin_top - pop_h - edge).max(8);
+
+    widget.set_hexpand(false);
+    widget.set_vexpand(false);
+    widget.set_halign(gtk::Align::End);
+    widget.set_valign(gtk::Align::Start);
+    widget.set_margin_top(margin_top);
+    widget.set_margin_start(margin_start);
+    widget.set_margin_end(margin_end);
+    widget.set_margin_bottom(margin_bottom);
+    widget.set_size_request(pop_w, pop_h);
+    widget.set_no_show_all(true);
+}
+
+#[cfg(target_os = "linux")]
 fn sync_linux_overlay_margins(window: &Window) {
     let edge = linux_overlay_edge_inset(window);
     if let Ok(vbox) = window.default_vbox() {
@@ -2945,7 +3380,11 @@ fn sync_linux_overlay_margins(window: &Window) {
         if let Some(overlay_widget) = children.first() {
             if let Ok(overlay) = overlay_widget.clone().downcast::<gtk::Overlay>() {
                 for child in overlay.children().into_iter().skip(1) {
-                    apply_linux_overlay_child_margins(&child, edge);
+                    if child.widget_name().as_str() == "permissions-popover" {
+                        apply_linux_permissions_popover_layout(window, &child, edge);
+                    } else {
+                        apply_linux_overlay_child_margins(&child, edge);
+                    }
                 }
                 overlay.queue_draw();
             }
@@ -2966,6 +3405,7 @@ fn setup_linux_overlay(window: &Window) {
             let rest: Vec<_> = children[1..].to_vec();
 
             vbox.remove(&main_ui);
+            main_ui.set_widget_name("main-ui");
             for w in &rest {
                 vbox.remove(w);
             }
@@ -2973,8 +3413,21 @@ fn setup_linux_overlay(window: &Window) {
             let overlay = gtk::Overlay::new();
             overlay.add(&main_ui);
 
-            for w in rest {
-                apply_linux_overlay_child_margins(&w, edge);
+            for (idx, w) in rest.into_iter().enumerate() {
+                if idx == 0
+                    && !matches!(
+                        w.widget_name().as_str(),
+                        "spotify-webview" | "permissions-popover"
+                    )
+                {
+                    w.set_widget_name("yt-webview");
+                }
+                if w.widget_name().as_str() == "permissions-popover" {
+                    apply_linux_permissions_popover_layout(window, &w, edge);
+                    w.hide();
+                } else {
+                    apply_linux_overlay_child_margins(&w, edge);
+                }
                 overlay.add_overlay(&w);
             }
 
@@ -2993,10 +3446,33 @@ fn attach_pending_linux_overlay_children(window: &Window) {
             if let Ok(overlay) = children[0].clone().downcast::<gtk::Overlay>() {
                 for extra in &children[1..] {
                     vbox.remove(extra);
-                    apply_linux_overlay_child_margins(extra, edge);
+                    if extra.widget_name().as_str() == "permissions-popover" {
+                        apply_linux_permissions_popover_layout(window, extra, edge);
+                        extra.hide();
+                    } else {
+                        apply_linux_overlay_child_margins(extra, edge);
+                    }
                     overlay.add_overlay(extra);
                 }
+                // Keep permissions-popover strictly above yt-webview and spotify-webview.
+                for child in overlay.children().into_iter().skip(1) {
+                    if child.widget_name().as_str() == "permissions-popover" {
+                        overlay.reorder_overlay(&child, -1);
+                    }
+                }
                 overlay.queue_draw();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tag_linux_overlay_child_name(window: &Window, expected_name: &str) {
+    if let Ok(vbox) = window.default_vbox() {
+        let children = vbox.children();
+        if children.len() >= 2 {
+            if let Some(last) = children.last() {
+                last.set_widget_name(expected_name);
             }
         }
     }
@@ -3020,36 +3496,201 @@ fn update_linux_layout(window: &Window, tab: &str) {
         let children = vbox.children();
         if let Some(overlay_widget) = children.first() {
             if let Ok(overlay) = overlay_widget.clone().downcast::<gtk::Overlay>() {
-                let overlay_children = overlay.children();
-                if overlay_children.len() >= 2 {
-                    let yt_wv = &overlay_children[1];
-                    let sp_wv_opt = overlay_children.get(2);
-                    match tab {
-                        "yt-view" | "yt" => {
-                            yt_wv.show();
-                            if let Some(sp_wv) = sp_wv_opt {
-                                sp_wv.hide();
-                            }
-                        }
-                        "spotify-view" | "spotify" => {
-                            yt_wv.hide();
-                            if let Some(sp_wv) = sp_wv_opt {
-                                sp_wv.show();
-                            }
-                        }
-                        "downloads-view" | "downloads" => {
-                            yt_wv.hide();
-                            if let Some(sp_wv) = sp_wv_opt {
-                                sp_wv.hide();
+                for child in overlay.children().into_iter().skip(1) {
+                    match child.widget_name().as_str() {
+                        "yt-webview" => match tab {
+                            "yt-view" | "yt" => child.show(),
+                            _ => child.hide(),
+                        },
+                        "spotify-webview" => match tab {
+                            "spotify-view" | "spotify" => child.show(),
+                            _ => child.hide(),
+                        },
+                        "permissions-popover" => {
+                            overlay.reorder_overlay(&child, -1);
+                            if PERMISSIONS_POPUP_OPEN.load(Ordering::SeqCst) {
+                                child.show();
+                            } else {
+                                child.hide();
                             }
                         }
                         _ => {}
                     }
-                    overlay.queue_draw();
                 }
+                if tab == "downloads-view" || tab == "downloads" {
+                    if let Some(main_ui) = overlay.children().into_iter().next() {
+                        main_ui.grab_focus();
+                    }
+                }
+                overlay.queue_draw();
             }
         }
     }
+}
+
+fn ensure_permissions_popover_on_main_thread(app: &AppHandle) {
+    if app.get_webview("permissions-popover").is_some() {
+        return;
+    }
+    let Some(window) = app.get_window("main") else {
+        return;
+    };
+    let size = window.inner_size().unwrap_or(tauri::PhysicalSize::new(1100, 700));
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let win_w = size.width as f64 / scale;
+    let win_h = size.height as f64 / scale;
+    let pop_w = 352.0;
+    let pop_h = (win_h - 76.0).clamp(360.0, 564.0);
+    let pop_x = (win_w - pop_w - 12.0).max(8.0);
+
+    let builder = tauri::WebviewBuilder::new(
+        "permissions-popover",
+        tauri::WebviewUrl::App("permissions-popover.html".into()),
+    );
+
+    if let Ok(pop_wv) = window.add_child(
+        builder,
+        tauri::LogicalPosition::new(pop_x, 62.0),
+        tauri::LogicalSize::new(pop_w, pop_h),
+    ) {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = pop_wv.with_webview(|platform_wv| {
+                use webkit2gtk::{SettingsExt, WebViewExt};
+                let inner = platform_wv.inner();
+                inner.set_background_color(&gtk::gdk::RGBA::new(
+                    24.0 / 255.0,
+                    26.0 / 255.0,
+                    31.0 / 255.0,
+                    1.0,
+                ));
+                if let Some(s) = WebViewExt::settings(&inner) {
+                    s.set_enable_javascript(true);
+                }
+            });
+            tag_linux_overlay_child_name(&window, "permissions-popover");
+            attach_pending_linux_overlay_children(&window);
+        }
+        let _ = pop_wv.hide();
+    }
+}
+
+fn active_tab_url(_app: &AppHandle, tab: &str) -> String {
+    match tab {
+        "spotify-view" | "spotify" => get_webview_url("spotify-webview".to_string()),
+        "downloads-view" | "downloads" => "local://downloads".to_string(),
+        _ => get_webview_url("yt-webview".to_string()),
+    }
+}
+
+fn set_permissions_popup_visible(app: &AppHandle, open: bool, active_tab: Option<&str>) -> Result<bool, String> {
+    PERMISSIONS_POPUP_OPEN.store(open, Ordering::SeqCst);
+    let tab_owned = active_tab
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            #[cfg(target_os = "linux")]
+            {
+                CURRENT_LINUX_TAB
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|p| p.into_inner().clone())
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                "yt-view".to_string()
+            }
+        });
+    let active_url = active_tab_url(app, &tab_owned);
+    let app_clone = app.clone();
+    let tab_for_thread = tab_owned.clone();
+    let _ = app.run_on_main_thread(move || {
+        ensure_permissions_popover_on_main_thread(&app_clone);
+        if let Some(window) = app_clone.get_window("main") {
+            #[cfg(target_os = "linux")]
+            if let Ok(vbox) = window.default_vbox() {
+                if let Some(overlay_widget) = vbox.children().first() {
+                    if let Ok(overlay) = overlay_widget.clone().downcast::<gtk::Overlay>() {
+                        let edge = linux_overlay_edge_inset(&window);
+                        for child in overlay.children().into_iter().skip(1) {
+                            if child.widget_name().as_str() == "permissions-popover" {
+                                apply_linux_permissions_popover_layout(&window, &child, edge);
+                                overlay.reorder_overlay(&child, -1);
+                                if open {
+                                    child.show();
+                                    child.grab_focus();
+                                } else {
+                                    child.hide();
+                                }
+                            }
+                        }
+                        if !open {
+                            if let Some(main_ui) = overlay.children().into_iter().next() {
+                                main_ui.grab_focus();
+                            }
+                        }
+                        overlay.queue_draw();
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            if let Some(pop_wv) = app_clone.get_webview("permissions-popover") {
+                let size = window.inner_size().unwrap_or(tauri::PhysicalSize::new(1100, 700));
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let win_w = size.width as f64 / scale;
+                let win_h = size.height as f64 / scale;
+                let pop_h = (win_h - 76.0).clamp(360.0, 564.0);
+                let _ = pop_wv.set_position(tauri::LogicalPosition::new((win_w - 364.0).max(8.0), 62.0));
+                let _ = pop_wv.set_size(tauri::LogicalSize::new(352.0, pop_h));
+                if open {
+                    let _ = pop_wv.show();
+                } else {
+                    let _ = pop_wv.hide();
+                }
+            }
+        }
+        let _ = app_clone.emit(
+            "permissions-popup-state",
+            serde_json::json!({
+                "open": open,
+                "activeTab": tab_for_thread,
+                "activeUrl": active_url,
+            }),
+        );
+    });
+    Ok(open)
+}
+
+#[tauri::command]
+fn toggle_permissions_popup(
+    app: AppHandle,
+    open: Option<bool>,
+    active_tab: Option<String>,
+) -> Result<bool, String> {
+    let next = open.unwrap_or_else(|| !PERMISSIONS_POPUP_OPEN.load(Ordering::SeqCst));
+    set_permissions_popup_visible(&app, next, active_tab.as_deref())
+}
+
+#[tauri::command]
+fn close_permissions_popup(app: AppHandle) -> Result<(), String> {
+    let _ = set_permissions_popup_visible(&app, false, None)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_permissions_popup_state(app: AppHandle) -> Value {
+    #[cfg(target_os = "linux")]
+    let current_tab = CURRENT_LINUX_TAB
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|p| p.into_inner().clone());
+    #[cfg(not(target_os = "linux"))]
+    let current_tab = "yt-view".to_string();
+
+    serde_json::json!({
+        "open": PERMISSIONS_POPUP_OPEN.load(Ordering::SeqCst),
+        "activeTab": current_tab,
+        "activeUrl": active_tab_url(&app, &current_tab),
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -3161,39 +3802,34 @@ fn set_modal_state(app: AppHandle, open: bool, current_tab: Option<String>) -> R
                     let children = vbox.children();
                     if let Some(overlay_widget) = children.first() {
                         if let Ok(overlay) = overlay_widget.clone().downcast::<gtk::Overlay>() {
-                            let overlay_children = overlay.children();
-                            if overlay_children.len() >= 2 {
-                                let yt_wv = &overlay_children[1];
-                                let sp_wv_opt = overlay_children.get(2);
-                                if open {
-                                    yt_wv.hide();
-                                    if let Some(sp_wv) = sp_wv_opt {
-                                        sp_wv.hide();
-                                    }
-                                } else {
-                                    match tab.as_str() {
-                                        "yt-view" | "yt" => {
-                                            yt_wv.show();
-                                            if let Some(sp_wv) = sp_wv_opt {
-                                                sp_wv.hide();
-                                            }
-                                        }
-                                        "spotify-view" | "spotify" => {
-                                            yt_wv.hide();
-                                            if let Some(sp_wv) = sp_wv_opt {
-                                                sp_wv.show();
-                                            }
-                                        }
-                                        _ => {
-                                            yt_wv.hide();
-                                            if let Some(sp_wv) = sp_wv_opt {
-                                                sp_wv.hide();
-                                            }
+                            for child in overlay.children().into_iter().skip(1) {
+                                match child.widget_name().as_str() {
+                                    "yt-webview" => {
+                                        if open || !(tab == "yt-view" || tab == "yt") {
+                                            child.hide();
+                                        } else {
+                                            child.show();
                                         }
                                     }
+                                    "spotify-webview" => {
+                                        if open || !(tab == "spotify-view" || tab == "spotify") {
+                                            child.hide();
+                                        } else {
+                                            child.show();
+                                        }
+                                    }
+                                    "permissions-popover" => {
+                                        if open {
+                                            child.hide();
+                                        } else if PERMISSIONS_POPUP_OPEN.load(Ordering::SeqCst) {
+                                            overlay.reorder_overlay(&child, -1);
+                                            child.show();
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                                overlay.queue_draw();
                             }
+                            overlay.queue_draw();
                         }
                     }
                 }
@@ -3344,7 +3980,19 @@ fn reload_tab(app: AppHandle, tab: String) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize, PartialEq, Eq)]
+struct SuppliedTrackMeta {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    duration: u64,
+    #[serde(default)]
+    thumbnail: String,
+}
+
+#[derive(Debug, serde::Deserialize, PartialEq, Eq)]
 struct DownloadParams {
     url: String,
     #[serde(rename = "isPlaylist")]
@@ -3352,6 +4000,12 @@ struct DownloadParams {
     #[serde(rename = "playlistName")]
     playlist_name: Option<String>,
     format: Option<String>,
+    #[serde(rename = "audioBitrate")]
+    audio_bitrate: Option<u32>,
+    #[serde(rename = "trackMetadata")]
+    track_metadata: Option<SuppliedTrackMeta>,
+    #[serde(rename = "collectionTracks")]
+    collection_tracks: Option<Vec<SuppliedTrackMeta>>,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -3735,43 +4389,87 @@ fn handle_stream_client(app: &AppHandle, stream: &mut std::net::TcpStream) {
 }
 
 fn resolve_bundled_bin(name: &str) -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     if let Ok(snap) = std::env::var("SNAP") {
-        let p1 = PathBuf::from(&snap).join("opt/brave-music/backend/bin").join(name);
+        let p1 = PathBuf::from(&snap).join("opt/brave-music/backend/bin").join(&exe_name);
         if p1.exists() {
             return Some(p1);
         }
-        let p2 = PathBuf::from(&snap).join("bin").join(name);
+        let p2 = PathBuf::from(&snap).join("bin").join(&exe_name);
         if p2.exists() {
             return Some(p2);
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let beside = dir.join("backend/bin").join(name);
+            let beside = dir.join("backend/bin").join(&exe_name);
             if beside.exists() {
                 return Some(beside);
             }
         }
     }
     let candidates = [
-        PathBuf::from("/opt/brave-music/backend/bin").join(name),
-        PathBuf::from("/usr/lib/brave-music/backend/bin").join(name),
-        PathBuf::from("/home/uzairserver/Workspace/Repositories/brave-music/backend/bin").join(name),
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join(".local/bin")
-            .join(name),
-        PathBuf::from("/usr/local/bin").join(name),
-        PathBuf::from("/usr/bin").join(name),
-        PathBuf::from("/bin").join(name),
+        PathBuf::from("/opt/brave-music/backend/bin").join(&exe_name),
+        PathBuf::from("/usr/lib/brave-music/backend/bin").join(&exe_name),
+        PathBuf::from("/home/uzairserver/Workspace/Repositories/brave-music/backend/bin").join(&exe_name),
+        user_home_dir().unwrap_or_default().join(".local/bin").join(&exe_name),
+        PathBuf::from("/usr/local/bin").join(&exe_name),
+        PathBuf::from("/usr/bin").join(&exe_name),
+        PathBuf::from("/bin").join(&exe_name),
     ];
     for c in candidates {
         if c.exists() {
             return Some(c);
         }
     }
-    None
+    find_binary_on_path(&exe_name)
+}
+
+fn ffmpeg_dir_supports_full_codecs(dir: &std::path::Path) -> bool {
+    let ffmpeg = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+    if !ffmpeg.is_file() {
+        return false;
+    }
+    let enc_ok = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map(|o| {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            txt.contains(" flac ") || txt.contains("flac\n") || txt.contains(" libmp3lame ") && txt.contains(" flac")
+        })
+        .unwrap_or(false);
+    let mux_ok = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-muxers"])
+        .output()
+        .map(|o| {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            txt.contains(" ipod ") || txt.contains(" ipod")
+        })
+        .unwrap_or(false);
+    enc_ok && mux_ok
+}
+
+fn resolve_ffmpeg_for_downloads() -> (Option<PathBuf>, bool) {
+    CACHED_DOWNLOAD_FFMPEG
+        .get_or_init(|| {
+            if let (Some(sys_ff), Some(sys_fp)) = (find_binary_on_path("ffmpeg"), find_binary_on_path("ffprobe")) {
+                if let Some(dir) = sys_ff.parent() {
+                    if sys_fp.parent() == Some(dir) && ffmpeg_dir_supports_full_codecs(dir) {
+                        return (Some(dir.to_path_buf()), true);
+                    }
+                }
+            }
+            if let Some(bundled_dir) = resolve_ffmpeg_dir() {
+                let full = ffmpeg_dir_supports_full_codecs(&bundled_dir);
+                return (Some(bundled_dir), full);
+            }
+            (None, false)
+        })
+        .clone()
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -4154,9 +4852,7 @@ fn create_ytdlp_base_command(
     let mut cmd = std::process::Command::new(ytdlp_bin);
     cmd.arg("--ignore-config")
         .arg("--no-update")
-        .arg("--no-warnings")
-        .arg("--extractor-args")
-        .arg("youtube:player_client=web_embedded,tv_simply,android,web");
+        .arg("--no-warnings");
     if let Some(rt) = js_runtime {
         cmd.arg("--js-runtimes").arg(rt);
     }
@@ -4165,6 +4861,129 @@ fn create_ytdlp_base_command(
             .arg(fd.to_string_lossy().as_ref());
     }
     cmd
+}
+
+fn canonicalize_download_url(raw_url: &str, requested_playlist: bool) -> (String, bool) {
+    let trimmed = raw_url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("open.spotify.com/") || lower.starts_with("spotify:") || lower.contains("spotify.link/") || lower.contains("spotify.app.link/") {
+        let is_col = lower.contains("/playlist/")
+            || lower.contains("/album/")
+            || lower.contains("/artist/")
+            || lower.contains("/collection/")
+            || lower.starts_with("spotify:playlist:")
+            || lower.starts_with("spotify:album:")
+            || lower.starts_with("spotify:artist:");
+        return (trimmed.to_string(), is_col);
+    }
+    if let Ok(parsed) = tauri::Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        if host.contains("youtube.com") || host == "youtu.be" {
+            let video_id = if host == "youtu.be" {
+                parsed.path().trim_start_matches('/').split('/').next().unwrap_or("").to_string()
+            } else {
+                parsed
+                    .query_pairs()
+                    .find(|(k, _)| k == "v")
+                    .map(|(_, v)| v.to_string())
+                    .unwrap_or_default()
+            };
+            let list_id = parsed
+                .query_pairs()
+                .find(|(k, _)| k == "list")
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_default();
+            let is_playlist_path = parsed.path() == "/playlist" && !list_id.is_empty();
+            if is_playlist_path {
+                return (format!("https://www.youtube.com/playlist?list={list_id}"), true);
+            }
+            if !requested_playlist && video_id.len() == 11 {
+                return (format!("https://www.youtube.com/watch?v={video_id}"), false);
+            }
+            if requested_playlist && !list_id.is_empty() {
+                return (trimmed.to_string(), true);
+            }
+        }
+    }
+    (trimmed.to_string(), requested_playlist)
+}
+
+fn emit_download_progress(app: &AppHandle, data: &DownloadProgressData) {
+    let _ = app.emit("download-progress", data);
+    if let Ok(json) = serde_json::to_string(data) {
+        let js = format!("if(window.__braveFloatProgress){{window.__braveFloatProgress({json});}}");
+        for label in ["yt-webview", "spotify-webview"] {
+            if let Some(wv) = app.get_webview(label) {
+                let _ = wv.eval(&js);
+            }
+        }
+    }
+}
+
+fn embed_track_metadata_ffmpeg(
+    ffmpeg_dir: Option<&PathBuf>,
+    supports_full_codecs: bool,
+    filepath: &std::path::Path,
+    title: &str,
+    artist: &str,
+    album: &str,
+    track_num: u32,
+    total_tracks: u32,
+) {
+    let Some(dir) = ffmpeg_dir else {
+        return;
+    };
+    let ext = filepath
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let supported = match ext.as_str() {
+        "mp3" | "ogg" | "mp4" => true,
+        "m4a" | "flac" => supports_full_codecs,
+        _ => false,
+    };
+    if !supported || !filepath.is_file() {
+        return;
+    }
+    let ffmpeg_bin = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+    if !ffmpeg_bin.is_file() {
+        return;
+    }
+    let tmp_name = format!(
+        "{}.tagged.{}",
+        filepath.file_stem().and_then(|s| s.to_str()).unwrap_or("track"),
+        ext
+    );
+    let tmp_path = filepath.with_file_name(tmp_name);
+    let mut cmd = std::process::Command::new(&ffmpeg_bin);
+    cmd.args(["-y", "-loglevel", "error", "-i"])
+        .arg(filepath)
+        .args(["-c", "copy"]);
+    if ext == "mp3" {
+        cmd.args(["-id3v2_version", "3"]);
+    }
+    if !title.trim().is_empty() {
+        cmd.args(["-metadata", &format!("title={}", title.trim())]);
+    }
+    if !artist.trim().is_empty() {
+        cmd.args(["-metadata", &format!("artist={}", artist.trim())]);
+    }
+    if !album.trim().is_empty() {
+        cmd.args(["-metadata", &format!("album={}", album.trim())]);
+    }
+    if total_tracks > 1 {
+        cmd.args(["-metadata", &format!("track={track_num}/{total_tracks}")]);
+    } else if track_num > 0 {
+        cmd.args(["-metadata", &format!("track={track_num}")]);
+    }
+    cmd.arg(&tmp_path);
+    let ok = cmd.output().map(|o| o.status.success()).unwrap_or(false);
+    if ok && tmp_path.is_file() && fs::metadata(&tmp_path).map(|m| m.len() > 0).unwrap_or(false) {
+        let _ = fs::rename(&tmp_path, filepath);
+    } else {
+        let _ = fs::remove_file(&tmp_path);
+    }
 }
 
 fn resolve_best_spotify_youtube_url(ytdlp_bin: &PathBuf, title: &str, artist: &str, target_duration: i64, is_video: bool) -> String {
@@ -4314,16 +5133,25 @@ fn fetch_youtube_playlist_queue(ytdlp_bin: &PathBuf, url: &str) -> Option<(Strin
 
 #[tauri::command]
 async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value, String> {
-    let url = params.url.trim().to_string();
-    if url.is_empty() {
+    let raw_url = params.url.trim().to_string();
+    if raw_url.is_empty() {
         return Err("Download URL is required".to_string());
     }
 
     let download_id = format!("dl-{}", uuid::Uuid::new_v4());
     let id_clone = download_id.clone();
-    let is_playlist = params.is_playlist.unwrap_or(false);
+    let requested_playlist = params.is_playlist.unwrap_or(false);
+    let (url, is_playlist) = canonicalize_download_url(&raw_url, requested_playlist);
     let requested_format = params.format.unwrap_or_else(|| "audio-mp3".to_string());
-    let mut target_playlist = params.playlist_name.unwrap_or_default();
+    let safe_bitrate: u32 = match params.audio_bitrate {
+        Some(128) => 128,
+        Some(192) => 192,
+        Some(256) => 256,
+        _ => 320,
+    };
+    let supplied_track_meta = params.track_metadata;
+    let supplied_collection_tracks = params.collection_tracks.unwrap_or_default();
+    let mut target_playlist = params.playlist_name.unwrap_or_default().trim().to_string();
 
     let downloads_dir = get_user_downloads_dir(&app);
     let _ = fs::create_dir_all(&downloads_dir);
@@ -4333,35 +5161,64 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
     let canceled_clone = canceled_flag.clone();
 
     let res = tauri::async_runtime::spawn_blocking(move || -> Result<Value, String> {
-        let _ = app_handle.emit("download-progress", DownloadProgressData {
-            download_id: id_clone.clone(),
-            pct: 5,
-            percent: 5,
-            item_index: 1,
-            item_total: 1,
-            title: "Resolving stream & audio metadata...".to_string(),
-            artist: "Brave Music Downloader".to_string(),
-            speed: "".to_string(),
-            status: "Fetching stream information via yt-dlp...".to_string(),
-            complete: false,
-            track_saved: None,
-        });
+        let init_title = supplied_track_meta
+            .as_ref()
+            .map(|m| m.title.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if !target_playlist.is_empty() {
+                    target_playlist.clone()
+                } else {
+                    "Resolving media…".to_string()
+                }
+            });
+        let init_artist = supplied_track_meta
+            .as_ref()
+            .map(|m| m.artist.clone())
+            .unwrap_or_default();
+        emit_download_progress(
+            &app_handle,
+            &DownloadProgressData {
+                download_id: id_clone.clone(),
+                pct: 4,
+                percent: 4,
+                item_index: 1,
+                item_total: 1,
+                title: init_title.clone(),
+                artist: init_artist.clone(),
+                speed: String::new(),
+                status: "Resolving stream…".to_string(),
+                complete: false,
+                track_saved: None,
+            },
+        );
 
         let ytdlp_bin = resolve_bundled_bin("yt-dlp").unwrap_or_else(|| PathBuf::from("yt-dlp"));
         let js_runtime = resolve_validated_js_runtime();
-        let ffmpeg_dir = resolve_ffmpeg_dir();
+        let (ffmpeg_dir, supports_full_codecs) = resolve_ffmpeg_for_downloads();
         let has_ffmpeg = ffmpeg_dir.is_some();
 
         let lower_url = url.to_lowercase();
-        let is_spotify = lower_url.contains("open.spotify.com/") || lower_url.starts_with("spotify:") || lower_url.contains("spotify.link/") || lower_url.contains("spotify.app.link/");
-        let is_spotify_collection = is_spotify && (lower_url.contains("/playlist/") || lower_url.contains("/album/") || lower_url.contains("/artist/") || lower_url.contains("spotify:playlist:") || lower_url.contains("spotify:album:") || lower_url.contains("spotify:artist:"));
-        let spotify_meta = if is_spotify {
+        let is_spotify = lower_url.contains("open.spotify.com/")
+            || lower_url.starts_with("spotify:")
+            || lower_url.contains("spotify.link/")
+            || lower_url.contains("spotify.app.link/");
+        let is_spotify_collection = is_spotify && is_playlist;
+        let is_vid = requested_format.contains("video");
+
+        let need_spotify_fetch = is_spotify
+            && (is_spotify_collection
+                || supplied_track_meta
+                    .as_ref()
+                    .map(|m| m.title.trim().is_empty())
+                    .unwrap_or(true));
+        let spotify_meta = if need_spotify_fetch {
             fetch_spotify_embed_metadata(&url)
         } else {
             None
         };
 
-        // Build queue of items to download (supports Spotify playlists/mixes, single Spotify tracks, and YouTube playlists/mixes in exact order)
+        // Build queue of items to download (supports Spotify playlists/mixes, single Spotify tracks, and YouTube playlists/tracks).
         let queue_items: Vec<(String, Option<SpotifyEmbedTrack>)> = if let Some(ref meta) = spotify_meta {
             if (meta.kind == "playlist" || meta.kind == "album") && !meta.tracks.is_empty() {
                 if target_playlist.is_empty() {
@@ -4376,7 +5233,6 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                     let _ = write_library(&app_handle, &doc);
                     let _ = app_handle.emit("library-updated", serde_json::json!({ "status": "playlist_created", "name": target_playlist }));
                 }
-                let is_vid = requested_format.contains("video");
                 meta.tracks
                     .iter()
                     .map(|t| {
@@ -4391,10 +5247,50 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                         )
                     })
                     .collect()
+            } else if is_spotify_collection && !supplied_collection_tracks.is_empty() {
+                if target_playlist.is_empty() {
+                    target_playlist = "Spotify Playlist".to_string();
+                }
+                if let Ok(mut doc) = read_library(&app_handle) {
+                    let _ = doc.create_playlist(&target_playlist, None);
+                    let _ = write_library(&app_handle, &doc);
+                    let _ = app_handle.emit("library-updated", serde_json::json!({ "status": "playlist_created", "name": target_playlist }));
+                }
+                supplied_collection_tracks
+                    .iter()
+                    .filter(|t| !t.title.trim().is_empty())
+                    .map(|t| {
+                        (
+                            resolve_best_spotify_youtube_url(&ytdlp_bin, &t.title, &t.artist, t.duration as i64, is_vid),
+                            Some(SpotifyEmbedTrack {
+                                title: t.title.clone(),
+                                artist: t.artist.clone(),
+                                duration: t.duration,
+                                thumbnail: t.thumbnail.clone(),
+                            }),
+                        )
+                    })
+                    .collect()
             } else if is_spotify_collection {
-                return Err("Could not extract tracks from this Spotify playlist or mix. For personalized mixes (Daily Mix, Blend, Daylist), sign in to Spotify in Brave Music first.".to_string());
+                let err_msg = "Could not read tracks from this Spotify playlist. Open the playlist in Brave Music or sign in to Spotify first.".to_string();
+                emit_download_progress(
+                    &app_handle,
+                    &DownloadProgressData {
+                        download_id: id_clone.clone(),
+                        pct: 0,
+                        percent: 0,
+                        item_index: 1,
+                        item_total: 1,
+                        title: "Download Failed".to_string(),
+                        artist: String::new(),
+                        speed: String::new(),
+                        status: err_msg.clone(),
+                        complete: true,
+                        track_saved: None,
+                    },
+                );
+                return Err(err_msg);
             } else if let Some(first) = meta.tracks.first() {
-                let is_vid = requested_format.contains("video");
                 vec![(
                     resolve_best_spotify_youtube_url(&ytdlp_bin, &first.title, &first.artist, first.duration as i64, is_vid),
                     Some(SpotifyEmbedTrack {
@@ -4404,12 +5300,61 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                         thumbnail: first.thumbnail.clone(),
                     }),
                 )]
+            } else if let Some(ref sup) = supplied_track_meta.as_ref().filter(|m| !m.title.trim().is_empty()) {
+                vec![(
+                    resolve_best_spotify_youtube_url(&ytdlp_bin, &sup.title, &sup.artist, sup.duration as i64, is_vid),
+                    Some(SpotifyEmbedTrack {
+                        title: sup.title.clone(),
+                        artist: sup.artist.clone(),
+                        duration: sup.duration,
+                        thumbnail: sup.thumbnail.clone(),
+                    }),
+                )]
             } else {
-                vec![(url.clone(), None)]
+                let err_msg = "Could not resolve Spotify track metadata. Check your link and try again.".to_string();
+                return Err(err_msg);
+            }
+        } else if is_spotify_collection && !supplied_collection_tracks.is_empty() {
+            if target_playlist.is_empty() {
+                target_playlist = "Spotify Playlist".to_string();
+            }
+            if let Ok(mut doc) = read_library(&app_handle) {
+                let _ = doc.create_playlist(&target_playlist, None);
+                let _ = write_library(&app_handle, &doc);
+                let _ = app_handle.emit("library-updated", serde_json::json!({ "status": "playlist_created", "name": target_playlist }));
+            }
+            supplied_collection_tracks
+                .iter()
+                .filter(|t| !t.title.trim().is_empty())
+                .map(|t| {
+                    (
+                        resolve_best_spotify_youtube_url(&ytdlp_bin, &t.title, &t.artist, t.duration as i64, is_vid),
+                        Some(SpotifyEmbedTrack {
+                            title: t.title.clone(),
+                            artist: t.artist.clone(),
+                            duration: t.duration,
+                            thumbnail: t.thumbnail.clone(),
+                        }),
+                    )
+                })
+                .collect()
+        } else if is_spotify && !is_spotify_collection {
+            if let Some(ref sup) = supplied_track_meta.as_ref().filter(|m| !m.title.trim().is_empty()) {
+                vec![(
+                    resolve_best_spotify_youtube_url(&ytdlp_bin, &sup.title, &sup.artist, sup.duration as i64, is_vid),
+                    Some(SpotifyEmbedTrack {
+                        title: sup.title.clone(),
+                        artist: sup.artist.clone(),
+                        duration: sup.duration,
+                        thumbnail: sup.thumbnail.clone(),
+                    }),
+                )]
+            } else {
+                return Err("Could not read track details from this Spotify link. Play the track once or check the URL.".to_string());
             }
         } else if is_spotify_collection {
             return Err("Could not extract tracks from this Spotify playlist or mix. For personalized mixes (Daily Mix, Blend, Daylist), sign in to Spotify in Brave Music first.".to_string());
-        } else if !is_spotify && (is_playlist || lower_url.contains("list=")) {
+        } else if !is_spotify && is_playlist {
             if let Some((yt_name, yt_cover, yt_items)) = fetch_youtube_playlist_queue(&ytdlp_bin, &url) {
                 if target_playlist.is_empty() {
                     target_playlist = yt_name;
@@ -4436,15 +5381,31 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
         let total_queue = queue_items.len() as u32;
 
         for (q_idx, (effective_url, sp_override)) in queue_items.into_iter().enumerate() {
+            let item_label = sp_override
+                .as_ref()
+                .map(|m| m.title.clone())
+                .or_else(|| supplied_track_meta.as_ref().map(|m| m.title.clone()))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if total_queue > 1 {
+                        format!("Track {} of {}", q_idx + 1, total_queue)
+                    } else {
+                        "Downloading audio…".to_string()
+                    }
+                });
+            let item_artist = sp_override
+                .as_ref()
+                .map(|m| m.artist.clone())
+                .or_else(|| supplied_track_meta.as_ref().map(|m| m.artist.clone()))
+                .unwrap_or_default();
+
             let count_before_item = downloaded_tracks.len();
             for use_progressive_fallback in [false, true] {
                 if canceled_clone.load(Ordering::SeqCst) {
                     break;
                 }
                 if use_progressive_fallback
-                    && (downloaded_tracks.len() > count_before_item
-                        || requested_format.contains("video")
-                        || !has_ffmpeg)
+                    && (downloaded_tracks.len() > count_before_item || is_vid || !has_ffmpeg)
                 {
                     break;
                 }
@@ -4456,12 +5417,15 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                     ffmpeg_dir.as_ref(),
                 );
 
-                cmd.arg("--check-formats")
-                   .arg("--concurrent-fragments")
-                   .arg("4")
-                   .arg("--newline")
-                   .arg("--progress")
-                   .arg("--continue");
+                cmd.arg("--concurrent-fragments")
+                    .arg("4")
+                    .arg("--socket-timeout")
+                    .arg("20")
+                    .arg("--retries")
+                    .arg("3")
+                    .arg("--newline")
+                    .arg("--progress")
+                    .arg("--continue");
 
                 let audio_selector = if use_progressive_fallback {
                     "18/best[ext=mp4]/best"
@@ -4469,17 +5433,72 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                     "bestaudio/best"
                 };
 
-                if requested_format.contains("video") {
-                    cmd.arg("-f").arg("best[ext=mp4]/best");
-                } else if has_ffmpeg && requested_format.contains("flac") {
-                    cmd.arg("-f").arg(audio_selector).arg("-x").arg("--audio-format").arg("flac");
-                } else if has_ffmpeg && requested_format.contains("m4a") {
-                    let m4a_sel = if use_progressive_fallback { "18/best[ext=mp4]/best" } else { "bestaudio[ext=m4a]/bestaudio/best" };
-                    cmd.arg("-f").arg(m4a_sel).arg("-x").arg("--audio-format").arg("m4a");
+                if requested_format == "video-720p" {
+                    if has_ffmpeg {
+                        cmd.args([
+                            "-f",
+                            "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720][ext=mp4]/best",
+                            "--merge-output-format",
+                            "mp4",
+                        ]);
+                    } else {
+                        cmd.args(["-f", "best[height<=720][ext=mp4]/best"]);
+                    }
+                } else if is_vid {
+                    if has_ffmpeg {
+                        cmd.args([
+                            "-f",
+                            "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[ext=mp4]/best",
+                            "--merge-output-format",
+                            "mp4",
+                        ]);
+                    } else {
+                        cmd.args(["-f", "best[ext=mp4]/best"]);
+                    }
+                } else if has_ffmpeg && supports_full_codecs && requested_format.contains("flac") {
+                    cmd.args(["-f", audio_selector, "-x", "--audio-format", "flac"]);
+                } else if requested_format.contains("flac") {
+                    // Graceful fallback when host ffmpeg lacks flac encoder
+                    if has_ffmpeg {
+                        cmd.args([
+                            "-f",
+                            audio_selector,
+                            "-x",
+                            "--audio-format",
+                            "mp3",
+                            "--audio-quality",
+                            "0",
+                            "--postprocessor-args",
+                            "ExtractAudio+ffmpeg:-b:a 320k",
+                        ]);
+                    } else {
+                        cmd.args(["-f", "bestaudio/best"]);
+                    }
+                } else if requested_format.contains("m4a") {
+                    if has_ffmpeg && supports_full_codecs {
+                        let m4a_sel = if use_progressive_fallback {
+                            "18/best[ext=mp4]/best"
+                        } else {
+                            "bestaudio[ext=m4a]/bestaudio/best"
+                        };
+                        cmd.args(["-f", m4a_sel, "-x", "--audio-format", "m4a"]);
+                    } else {
+                        cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio/best"]);
+                    }
                 } else if has_ffmpeg {
-                    cmd.arg("-f").arg(audio_selector).arg("-x").arg("--audio-format").arg("mp3").arg("--audio-quality").arg("0").arg("--postprocessor-args").arg("ExtractAudio+ffmpeg:-b:a 320k");
+                    cmd.args([
+                        "-f",
+                        audio_selector,
+                        "-x",
+                        "--audio-format",
+                        "mp3",
+                        "--audio-quality",
+                        "0",
+                        "--postprocessor-args",
+                        &format!("ExtractAudio+ffmpeg:-b:a {safe_bitrate}k"),
+                    ]);
                 } else {
-                    cmd.arg("-f").arg("bestaudio[ext=m4a]/bestaudio/best");
+                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio/best"]);
                 }
 
                 if is_playlist && sp_override.is_none() && total_queue == 1 {
@@ -4499,19 +5518,22 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                     Ok(c) => c,
                     Err(e) => {
                         let err_msg = format!("Failed to launch yt-dlp: {e}");
-                        let _ = app_handle.emit("download-progress", DownloadProgressData {
-                            download_id: id_clone.clone(),
-                            pct: 0,
-                            percent: 0,
-                            item_index: 1,
-                            item_total: 1,
-                            title: "Download Failed".to_string(),
-                            artist: "".to_string(),
-                            speed: "".to_string(),
-                            status: err_msg.clone(),
-                            complete: true,
-                            track_saved: None,
-                        });
+                        emit_download_progress(
+                            &app_handle,
+                            &DownloadProgressData {
+                                download_id: id_clone.clone(),
+                                pct: 0,
+                                percent: 0,
+                                item_index: 1,
+                                item_total: 1,
+                                title: "Download Failed".to_string(),
+                                artist: String::new(),
+                                speed: String::new(),
+                                status: err_msg.clone(),
+                                complete: true,
+                                track_saved: None,
+                            },
+                        );
                         return Ok(serde_json::json!({
                             "success": false,
                             "downloadId": id_clone,
@@ -4561,7 +5583,7 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                                 let original_id = parts.get(1).unwrap_or(&"");
                                 let raw_title = parts.get(2).unwrap_or(&"Downloaded Track");
                                 let raw_artist = parts.get(3).unwrap_or(&"Unknown Artist");
-                                let duration_sec: u64 = parts.get(4).and_then(|d| d.parse().ok()).unwrap_or(180);
+                                let duration_sec: u64 = parts.get(4).and_then(|d| d.parse().ok()).unwrap_or(0);
                                 let thumbnail = parts.get(5).unwrap_or(&"");
 
                                 let (clean_title, clean_artist) = if let Some(ref sp) = sp_override {
@@ -4581,6 +5603,22 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                                 };
 
                                 let path_obj = std::path::Path::new(filepath);
+                                let album_label = if target_playlist.is_empty() {
+                                    "Downloads".to_string()
+                                } else {
+                                    target_playlist.clone()
+                                };
+                                embed_track_metadata_ffmpeg(
+                                    ffmpeg_dir.as_ref(),
+                                    supports_full_codecs,
+                                    path_obj,
+                                    &clean_title,
+                                    &clean_artist,
+                                    &album_label,
+                                    (q_idx as u32) + 1,
+                                    total_queue,
+                                );
+
                                 let filename = path_obj
                                     .file_name()
                                     .map(|f| f.to_string_lossy().to_string())
@@ -4605,12 +5643,12 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
                                     "originalId": original_id,
                                     "title": clean_title,
                                     "artist": clean_artist,
-                                    "album": if target_playlist.is_empty() { "Downloads".to_string() } else { target_playlist.clone() },
+                                    "album": album_label,
                                     "duration": final_duration,
                                     "thumbnail": final_thumb,
                                     "filename": filename,
                                     "format": format_label,
-                                    "source": if sp_override.is_some() { "spotify" } else { "youtube" },
+                                    "source": if sp_override.is_some() || is_spotify { "spotify" } else { "youtube" },
                                     "trackNumber": q_idx + 1,
                                     "downloadUrl": url,
                                     "addedAt": current_timestamp_str(),
@@ -4620,49 +5658,75 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
 
                                 if let Ok(mut doc) = read_library(&app_handle) {
                                     doc.add_track(new_track.clone());
+                                    let saved_id = doc
+                                        .tracks
+                                        .iter()
+                                        .find(|t| t.get("filename").and_then(Value::as_str) == Some(filename.as_str()))
+                                        .and_then(|t| t.get("id").cloned())
+                                        .unwrap_or_else(|| Value::String(track_uuid.clone()));
                                     if !target_playlist.is_empty() {
                                         let _ = doc.create_playlist(&target_playlist, None);
-                                        let _ = doc.add_track_to_playlist(
-                                            &serde_json::Value::String(track_uuid.clone()),
-                                            &target_playlist,
-                                        );
+                                        let _ = doc.add_track_to_playlist(&saved_id, &target_playlist);
                                     }
                                     let _ = write_library(&app_handle, &doc);
                                 }
 
                                 downloaded_tracks.push(new_track.clone());
 
-                                let _ = app_handle.emit("download-progress", DownloadProgressData {
-                                    download_id: id_clone.clone(),
-                                    pct: 95,
-                                    percent: 95,
-                                    item_index: (q_idx as u32) + 1,
-                                    item_total: total_queue,
-                                    title: clean_title,
-                                    artist: clean_artist,
-                                    speed: "".to_string(),
-                                    status: "Saved to offline library".to_string(),
-                                    complete: false,
-                                    track_saved: Some(new_track),
-                                });
+                                let overall_pct = if total_queue > 1 {
+                                    (((q_idx + 1) as f64 / total_queue as f64) * 98.0).round() as u32
+                                } else {
+                                    96
+                                };
+                                emit_download_progress(
+                                    &app_handle,
+                                    &DownloadProgressData {
+                                        download_id: id_clone.clone(),
+                                        pct: overall_pct,
+                                        percent: overall_pct,
+                                        item_index: (q_idx as u32) + 1,
+                                        item_total: total_queue,
+                                        title: clean_title,
+                                        artist: clean_artist,
+                                        speed: String::new(),
+                                        status: "Saved to Downloads".to_string(),
+                                        complete: false,
+                                        track_saved: Some(new_track),
+                                    },
+                                );
                                 let _ = app_handle.emit("library-updated", serde_json::json!({ "status": "updated" }));
                             }
                         } else if line.contains("[download]") && line.contains('%') {
-                            let pct = parse_download_percentage(&line).unwrap_or(50);
+                            let item_pct = parse_download_percentage(&line).unwrap_or(50);
+                            let overall_pct = if total_queue > 1 {
+                                (((q_idx as f64) / total_queue as f64) * 100.0
+                                    + (item_pct as f64 / total_queue as f64))
+                                    .round() as u32
+                            } else {
+                                item_pct
+                            }
+                            .min(98);
                             let speed = parse_download_speed(&line).unwrap_or_default();
-                            let _ = app_handle.emit("download-progress", DownloadProgressData {
-                                download_id: id_clone.clone(),
-                                pct,
-                                percent: pct,
-                                item_index: (q_idx as u32) + 1,
-                                item_total: total_queue,
-                                title: "Downloading...".to_string(),
-                                artist: "".to_string(),
-                                speed: speed.clone(),
-                                status: if speed.is_empty() { format!("Downloading: {pct}%") } else { format!("Downloading: {pct}% • {speed}") },
-                                complete: false,
-                                track_saved: None,
-                            });
+                            emit_download_progress(
+                                &app_handle,
+                                &DownloadProgressData {
+                                    download_id: id_clone.clone(),
+                                    pct: overall_pct,
+                                    percent: overall_pct,
+                                    item_index: (q_idx as u32) + 1,
+                                    item_total: total_queue,
+                                    title: item_label.clone(),
+                                    artist: item_artist.clone(),
+                                    speed: speed.clone(),
+                                    status: if speed.is_empty() {
+                                        format!("{item_label} · {item_pct}%")
+                                    } else {
+                                        format!("{item_label} · {item_pct}% ({speed})")
+                                    },
+                                    complete: false,
+                                    track_saved: None,
+                                },
+                            );
                         }
                     }
                 }
@@ -4674,13 +5738,7 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
             }
         }
 
-        let status: Result<std::process::ExitStatus, std::io::Error> = if !downloaded_tracks.is_empty() {
-            use std::os::unix::process::ExitStatusExt;
-            Ok(std::process::ExitStatus::from_raw(0))
-        } else {
-            use std::os::unix::process::ExitStatusExt;
-            Ok(std::process::ExitStatus::from_raw(256))
-        };
+        let is_success = !downloaded_tracks.is_empty();
 
         {
             let mut map = ACTIVE_DOWNLOADS.lock().unwrap();
@@ -4688,19 +5746,22 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
         }
 
         if canceled_clone.load(Ordering::SeqCst) {
-            let _ = app_handle.emit("download-progress", DownloadProgressData {
-                download_id: id_clone.clone(),
-                pct: 0,
-                percent: 0,
-                item_index: 1,
-                item_total: 1,
-                title: "Download Canceled".to_string(),
-                artist: "".to_string(),
-                speed: "".to_string(),
-                status: "Download canceled by user".to_string(),
-                complete: true,
-                track_saved: None,
-            });
+            emit_download_progress(
+                &app_handle,
+                &DownloadProgressData {
+                    download_id: id_clone.clone(),
+                    pct: 0,
+                    percent: 0,
+                    item_index: 1,
+                    item_total: 1,
+                    title: "Download Canceled".to_string(),
+                    artist: String::new(),
+                    speed: String::new(),
+                    status: "Download canceled by user".to_string(),
+                    complete: true,
+                    track_saved: None,
+                },
+            );
             return Ok(serde_json::json!({
                 "success": false,
                 "downloadId": id_clone,
@@ -4709,15 +5770,14 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
             }));
         }
 
-        let is_success = status.map(|s| s.success()).unwrap_or(false);
         if !is_success {
             let raw_err = stderr_lines.join(" ");
             let user_msg = if raw_err.contains("matches filter !is_live") {
                 "Live streams cannot be downloaded".to_string()
             } else if raw_err.contains("No space left on device") {
-                "Storage full: Device ran out of disk space".to_string()
+                "Storage full: device ran out of disk space".to_string()
             } else if raw_err.contains("HTTP Error 403") || raw_err.contains("Sign in to confirm") {
-                "Provider restricted stream. Try another format or URL.".to_string()
+                "Provider restricted this stream. Try another track or sign in.".to_string()
             } else if raw_err.contains("timed out") {
                 "Connection timed out while downloading stream".to_string()
             } else if raw_err.contains("Video unavailable") || raw_err.contains("Private video") {
@@ -4725,47 +5785,28 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
             } else if let Some(pos) = raw_err.find("ERROR:") {
                 raw_err[pos..].lines().next().unwrap_or("Download failed").to_string()
             } else if !raw_err.is_empty() {
-                raw_err.lines().next().unwrap_or("Download process exited with error").to_string()
+                raw_err.lines().next().unwrap_or("Download failed").to_string()
             } else {
-                "Download process exited with non-zero status".to_string()
+                "No downloadable media found at the provided URL".to_string()
             };
 
-            let _ = app_handle.emit("download-progress", DownloadProgressData {
-                download_id: id_clone.clone(),
-                pct: 0,
-                percent: 0,
-                item_index: 1,
-                item_total: 1,
-                title: "Download Error".to_string(),
-                artist: "".to_string(),
-                speed: "".to_string(),
-                status: user_msg.clone(),
-                complete: true,
-                track_saved: None,
-            });
+            emit_download_progress(
+                &app_handle,
+                &DownloadProgressData {
+                    download_id: id_clone.clone(),
+                    pct: 0,
+                    percent: 0,
+                    item_index: 1,
+                    item_total: 1,
+                    title: "Download Error".to_string(),
+                    artist: String::new(),
+                    speed: String::new(),
+                    status: user_msg.clone(),
+                    complete: true,
+                    track_saved: None,
+                },
+            );
 
-            return Ok(serde_json::json!({
-                "success": false,
-                "downloadId": id_clone,
-                "error": user_msg
-            }));
-        }
-
-        if downloaded_tracks.is_empty() {
-            let user_msg = "No downloadable media found at the provided URL".to_string();
-            let _ = app_handle.emit("download-progress", DownloadProgressData {
-                download_id: id_clone.clone(),
-                pct: 0,
-                percent: 0,
-                item_index: 1,
-                item_total: 1,
-                title: "No Media Found".to_string(),
-                artist: "".to_string(),
-                speed: "".to_string(),
-                status: user_msg.clone(),
-                complete: true,
-                track_saved: None,
-            });
             return Ok(serde_json::json!({
                 "success": false,
                 "downloadId": id_clone,
@@ -4774,19 +5815,26 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
         }
 
         let track_count = downloaded_tracks.len() as u32;
-        let _ = app_handle.emit("download-progress", DownloadProgressData {
-            download_id: id_clone.clone(),
-            pct: 100,
-            percent: 100,
-            item_index: track_count,
-            item_total: track_count,
-            title: "Download Complete".to_string(),
-            artist: "".to_string(),
-            speed: "".to_string(),
-            status: "All tracks saved to offline library".to_string(),
-            complete: true,
-            track_saved: downloaded_tracks.last().cloned(),
-        });
+        emit_download_progress(
+            &app_handle,
+            &DownloadProgressData {
+                download_id: id_clone.clone(),
+                pct: 100,
+                percent: 100,
+                item_index: track_count,
+                item_total: track_count,
+                title: "Download Complete".to_string(),
+                artist: String::new(),
+                speed: String::new(),
+                status: if !target_playlist.is_empty() {
+                    format!("Saved {track_count} tracks to \"{target_playlist}\"")
+                } else {
+                    "Saved to Downloads".to_string()
+                },
+                complete: true,
+                track_saved: downloaded_tracks.last().cloned(),
+            },
+        );
         let _ = app_handle.emit(
             "library-updated",
             serde_json::json!({ "status": "updated", "count": track_count }),
@@ -4796,6 +5844,7 @@ async fn start_download(app: AppHandle, params: DownloadParams) -> Result<Value,
             "success": true,
             "downloadId": id_clone,
             "count": track_count,
+            "playlist": target_playlist,
             "tracks": downloaded_tracks
         }))
     }).await.map_err(|e| e.to_string())?;
@@ -4809,32 +5858,24 @@ fn cancel_download(app: AppHandle, download_id: String) -> Result<Value, String>
     if let Some(proc) = map.remove(&download_id) {
         proc.canceled.store(true, Ordering::SeqCst);
         let pid = proc.pid;
-        let _ = std::process::Command::new("kill")
-            .arg("-TERM")
-            .arg(pid.to_string())
-            .status();
+        terminate_pid_immediate(pid);
 
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(1200));
-            let _ = std::process::Command::new("kill")
-                .arg("-KILL")
-                .arg(pid.to_string())
-                .status();
-        });
-
-        let _ = app.emit("download-progress", DownloadProgressData {
-            download_id: download_id.clone(),
-            pct: 0,
-            percent: 0,
-            item_index: 1,
-            item_total: 1,
-            title: "Download Canceled".to_string(),
-            artist: "".to_string(),
-            speed: "".to_string(),
-            status: "Download canceled by user".to_string(),
-            complete: true,
-            track_saved: None,
-        });
+        emit_download_progress(
+            &app,
+            &DownloadProgressData {
+                download_id: download_id.clone(),
+                pct: 0,
+                percent: 0,
+                item_index: 1,
+                item_total: 1,
+                title: "Download Canceled".to_string(),
+                artist: String::new(),
+                speed: String::new(),
+                status: "Download canceled by user".to_string(),
+                complete: true,
+                track_saved: None,
+            },
+        );
     }
     Ok(serde_json::json!({ "success": true, "downloadId": download_id }))
 }
@@ -6311,7 +7352,7 @@ fn cancel_service_login(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn get_app_version() -> &'static str {
-    "1.0.19-r"
+    env!("CARGO_PKG_VERSION")
 }
 
 fn parse_query_params(path_and_query: &str) -> HashMap<String, String> {
@@ -6907,6 +7948,13 @@ fn spawn_spotify_bridge_play(
                     "[SpotifyBridge] ready gen={gen} streamUrl={}",
                     payload.get("streamUrl").and_then(|v| v.as_str()).unwrap_or("")
                 );
+                if let Some(sp_wv) = app.get_webview("spotify-webview") {
+                    if let Ok(meta_json) = serde_json::to_string(&payload) {
+                        let _ = sp_wv.eval(&format!(
+                            "if(window.__braveSetBridgeMeta){{window.__braveSetBridgeMeta({meta_json});}}"
+                        ));
+                    }
+                }
                 let _ = app.emit("spotify-bridge-ready", payload);
             }
             Err(err) => {
@@ -7157,6 +8205,7 @@ fn main() {
         })
         .setup(|app| {
             start_local_streaming_server(app.handle().clone());
+            start_downloads_folder_watcher(app.handle().clone());
 
             let window = match app.get_window("main") {
                 Some(w) => w,
@@ -7184,6 +8233,7 @@ fn main() {
             let yt_builder = tauri::WebviewBuilder::new("yt-webview", tauri::WebviewUrl::External(yt_url))
                 .initialization_script(GUEST_ERROR_CAPTURE_SCRIPT)
                 .initialization_script(SHIELDS_SCRIPT)
+                .initialization_script(PROVIDER_DOWNLOAD_FLOAT_SCRIPT)
                 .on_navigation(move |nav_url| {
                     record_webview_url(&app_handle_for_yt_nav, "yt-webview", nav_url.as_str());
                     sync_webview_session_if_landed(&app_handle_for_yt_nav, "youtube", "yt-webview", nav_url.as_str());
@@ -7219,6 +8269,8 @@ fn main() {
             ) {
                 Ok(yt_wv) => {
                     eprintln!("[Tauri setup] yt-webview added successfully (spotify-webview deferred until selected)");
+                    #[cfg(target_os = "linux")]
+                    tag_linux_overlay_child_name(&window, "yt-webview");
                     configure_webkit_guest_webview(&yt_wv, app.handle(), "yt-webview", true);
                     if !webview_has_service_auth(&yt_wv, "youtube") {
                         if let Ok(bytes) = fs::read(auth_dir.join("ytmusic_session.json")) {
@@ -7243,9 +8295,11 @@ fn main() {
             #[cfg(target_os = "linux")]
             {
                 let win = window.clone();
+                let app_for_overlay = app.handle().clone();
                 let _ = app.run_on_main_thread(move || {
                     setup_linux_overlay(&win);
                     update_linux_layout(&win, "yt-view");
+                    ensure_permissions_popover_on_main_thread(&app_for_overlay);
                 });
             }
 
@@ -7277,6 +8331,11 @@ fn main() {
                         if let Some(sp) = app_handle.get_webview("spotify-webview") {
                             let _ = sp.set_position(tauri::LogicalPosition::new(0.0, 58.0));
                             let _ = sp.set_size(tauri::LogicalSize::new(child_w, child_h));
+                        }
+                        if let Some(pop) = app_handle.get_webview("permissions-popover") {
+                            let pop_h = (physical_size.height as f64 / scale - 76.0).clamp(360.0, 564.0);
+                            let _ = pop.set_position(tauri::LogicalPosition::new((child_w - 364.0).max(8.0), 62.0));
+                            let _ = pop.set_size(tauri::LogicalSize::new(352.0, pop_h));
                         }
                         if let Some(main_win) = app_handle.get_window("main") {
                             let _ = sync_window_state_and_layout(&app_handle, &main_win);
@@ -7314,6 +8373,12 @@ fn main() {
             open_folder,
             show_in_folder,
             select_download_folder,
+            get_downloads_info,
+            reset_download_folder,
+            import_local_files,
+            toggle_permissions_popup,
+            close_permissions_popup,
+            get_permissions_popup_state,
             window_minimize,
             window_maximize,
             window_close,
@@ -7578,9 +8643,47 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert!(args.contains(&"youtube:player_client=web_embedded,tv_simply,android,web".to_string()));
+        assert!(args.contains(&"--ignore-config".to_string()));
+        assert!(args.contains(&"--no-update".to_string()));
         assert!(!args.iter().any(|a| a.contains("mweb")));
+        assert!(!args.iter().any(|a| a.contains("web_embedded")));
         assert!(args.contains(&"quickjs:/opt/qjs".to_string()));
+    }
+
+    #[test]
+    fn canonicalizes_single_track_and_playlist_download_urls() {
+        assert_eq!(
+            super::canonicalize_download_url("https://music.youtube.com/watch?v=jNQXAC9IVRw&list=RDAMVMjNQXAC9IVRw", false),
+            ("https://www.youtube.com/watch?v=jNQXAC9IVRw".to_string(), false)
+        );
+        assert_eq!(
+            super::canonicalize_download_url("https://music.youtube.com/playlist?list=PL123456", false),
+            ("https://www.youtube.com/playlist?list=PL123456".to_string(), true)
+        );
+        assert_eq!(
+            super::canonicalize_download_url("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", true),
+            ("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".to_string(), false)
+        );
+        assert_eq!(
+            super::canonicalize_download_url("https://open.spotify.com/album/0JGOiO34nwfUdDrD612dOp", false),
+            ("https://open.spotify.com/album/0JGOiO34nwfUdDrD612dOp".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn parses_provider_download_and_dismiss_popups_commands() {
+        let cmd = parse_brave_guest_command(
+            r#"{"type":"provider_download","url":"https://music.youtube.com/watch?v=jNQXAC9IVRw","format":"audio-mp3","audioBitrate":320,"isPlaylist":false,"trackMetadata":{"title":"Me at the zoo","artist":"jawed","duration":19}}"#
+        );
+        assert!(matches!(cmd, Some(GuestBridgeCommand::ProviderDownload(_))));
+        assert_eq!(
+            parse_brave_guest_command(r#"{"type":"dismiss_popups"}"#),
+            Some(GuestBridgeCommand::DismissPopups)
+        );
+        assert_eq!(
+            parse_brave_guest_command(r#"{"type":"open_downloads_tab"}"#),
+            Some(GuestBridgeCommand::OpenDownloadsTab)
+        );
     }
 
     #[test]

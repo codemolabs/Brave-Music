@@ -1,17 +1,15 @@
 {
   "name": "@codemolabs/brave-music",
   "productName": "brave-music",
-  "version": "1.0.23-r",
-  "description": "Brave Music desktop player with embedded Chromium providers, protected playback, and offline downloads",
-  "main": "main.js",
+  "version": "1.0.35-r",
+  "description": "Brave Music desktop music player with native Spotify & YouTube Music streaming, compiled Rust core engine, and offline downloads",
   "scripts": {
-    "start": "node scripts/start.js",
-    "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && cargo test --manifest-path tauri-preview/src-tauri/Cargo.toml",
-    "build:rust": "cargo build --release --manifest-path tauri-preview/src-tauri/Cargo.toml",
+    "start": "bash ./run.sh",
+    "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && node --check main.js && node --check preload.js && node --check src/js/app.js && node --check src/js/provider-download-float.js",
+    "build:rust": "cargo build --release --manifest-path crates/brave-music-core/Cargo.toml --bin brave-music-engine",
     "build:snap": "bash Install/Linux/build-snap.sh",
     "build:deb": "bash Install/Linux/build-deb.sh",
-    "build:all": "bash Install/Linux/build-deb.sh && bash Install/Linux/build-snap.sh",
-    "postinstall": "node node_modules/electron/install.js"
+    "build:all": "bash Install/Linux/build-deb.sh && bash Install/Linux/build-snap.sh"
   },
   "repository": {
     "type": "git",
@@ -33,7 +31,6 @@
     "main.js",
     "preload.js",
     "crates/",
-    "tauri-preview/",
     "backend/",
     "src/",
     "scripts/start.js",
@@ -42,7 +39,6 @@
     "README.md"
   ],
   "dependencies": {
-    "electron": "git+https://github.com/castlabs/electron-releases.git#v45.5.0+wvcus",
     "ws": "^8.22.0"
   },
   "optionalDependencies": {

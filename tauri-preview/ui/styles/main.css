@@ -34,8 +34,8 @@
   
   /* Typography */
   --text-main: #f0f2f7;
-  --text-secondary: #8e97ab;
-  --text-muted: #575f73;
+  --text-secondary: #a1a8b5;
+  --text-muted: #8d96a8;
   
   /* Motion Curves */
   --spring-physics: cubic-bezier(0.16, 1, 0.3, 1);
@@ -277,7 +277,7 @@ body.win-decorated .window-resize-handle {
 }
 
 .nav-history-btn:disabled {
-  opacity: 0.3;
+  opacity: 0.48;
   cursor: not-allowed;
   pointer-events: none;
 }
@@ -1207,14 +1207,19 @@ webview {
 }
 
 .col-duration {
-  width: 65px;
+  width: 76px;
   text-align: right;
   font-size: 0.8rem;
   color: var(--text-secondary);
 }
 
+.tracks-table th.col-duration,
+.tracks-table td.col-duration {
+  text-align: right;
+}
+
 .col-actions {
-  width: 124px;
+  width: 148px;
   text-align: right;
 }
 
@@ -1552,12 +1557,12 @@ webview {
 /* Toast Notifications */
 .toast-container {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  bottom: 84px;
+  right: 20px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  z-index: 100;
+  z-index: 220;
   pointer-events: none;
 }
 
@@ -2225,27 +2230,27 @@ webview {
 }
 
 .player-ctrl-btn.active {
-  color: var(--accent-brave);
+  color: #ffffff;
 }
 
 .player-play-btn {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #fb542b 0%, #e03a11 100%);
+  background: #ffffff;
   border: none;
-  color: #ffffff;
+  color: #111317;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 12px var(--accent-brave-glow);
-  transition: all var(--duration-fast);
+  box-shadow: none;
+  transition: transform var(--duration-fast), background-color var(--duration-fast);
 }
 
 .player-play-btn:hover {
-  transform: scale(1.08);
-  filter: brightness(1.1);
+  transform: scale(1.06);
+  background: #e5e7eb;
 }
 
 .player-play-btn:active {
@@ -5453,6 +5458,384 @@ webview {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+}
+
+/* ==========================================================================
+   DOWNLOADS MATERIAL DARK REBRAND (OPERATE MODE — ZERO NEON GLOW)
+   ========================================================================== */
+#panel-downloads-view {
+  background: #111317;
+}
+
+#panel-downloads-view .downloads-container {
+  gap: 20px;
+}
+
+#panel-downloads-view .downloads-hero {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 18px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+#panel-downloads-view .hero-title {
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  margin-bottom: 6px;
+}
+
+.dl-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#panel-downloads-view .hero-subtitle {
+  font-size: 0.84rem;
+  color: #a1a8b5;
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-meta-sep {
+  color: #5b6372;
+}
+
+.dl-path-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 340px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #181a1f;
+  color: #c7cdd8;
+  font-family: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.dl-path-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-path-chip:hover {
+  background: #20232a;
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.dl-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.folder-action-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.folder-settings-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+#btn-sync-folder.is-syncing .sync-icon {
+  animation: spin 700ms linear infinite;
+}
+
+#panel-downloads-view .ghost-btn {
+  background: #181a1f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e5e7eb;
+  border-radius: 8px;
+}
+
+#panel-downloads-view .ghost-btn:hover {
+  background: #22252d;
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+#panel-downloads-view .download-bar-card {
+  background: #181a1f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+  border-radius: 12px;
+  padding: 7px 8px 7px 14px;
+}
+
+#panel-downloads-view .download-bar-card:focus-within {
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.dl-url-chip[hidden] {
+  display: none !important;
+}
+
+.dl-url-chip {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #252932;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f3f4f6;
+  font-size: 0.7rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+#panel-downloads-view .custom-select-trigger {
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+#panel-downloads-view .custom-select-trigger.active,
+#panel-downloads-view .custom-select-wrapper.open .custom-select-trigger {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: #20232a;
+  box-shadow: none;
+}
+
+#panel-downloads-view .custom-select-icon,
+#panel-downloads-view .custom-select-wrapper.open .custom-select-chevron,
+#panel-downloads-view .custom-select-option.selected .option-icon,
+#panel-downloads-view .custom-select-option:hover .option-icon,
+#panel-downloads-view .custom-select-option .option-check {
+  color: #ffffff;
+}
+
+#panel-downloads-view .custom-select-dropdown {
+  background: #181a1f;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6);
+}
+
+#panel-downloads-view .custom-select-option.selected {
+  background: #252932;
+}
+
+#panel-downloads-view .download-type-toggles {
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#panel-downloads-view .toggle-pill.active {
+  background: #252932;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+#panel-downloads-view .primary-btn {
+  background: #ffffff;
+  color: #111317;
+  box-shadow: none;
+  font-weight: 650;
+  border-radius: 8px;
+}
+
+#panel-downloads-view .primary-btn:hover {
+  background: #e5e7eb;
+  filter: none;
+  transform: none;
+}
+
+#panel-downloads-view .primary-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+#panel-downloads-view .active-download-card {
+  background: #181a1f;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+  border-radius: 10px;
+}
+
+#panel-downloads-view .spinner-ring {
+  border-color: rgba(255, 255, 255, 0.16);
+  border-top-color: #ffffff;
+}
+
+#panel-downloads-view .progress-percent {
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+#panel-downloads-view .progress-fill {
+  background: #ffffff;
+}
+
+#panel-downloads-view .segmented-control,
+#panel-downloads-view .search-box,
+#panel-downloads-view .tracks-table-container,
+#panel-downloads-view .playlist-card {
+  background: #181a1f;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+}
+
+#panel-downloads-view .segment-btn.active {
+  background: #252932;
+  box-shadow: none;
+}
+
+#panel-downloads-view .tracks-table tbody tr:hover {
+  background: #20232a;
+}
+
+#panel-downloads-view .col-num,
+#panel-downloads-view .col-duration {
+  font-variant-numeric: tabular-nums;
+}
+
+#panel-downloads-view .badge-format-tag,
+#panel-downloads-view .badge-format-tag.fmt-mp3,
+#panel-downloads-view .badge-format-tag.fmt-flac,
+#panel-downloads-view .badge-format-tag.fmt-m4a,
+#panel-downloads-view .badge-video-tag {
+  color: #d1d5db;
+  background: #232730;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+#panel-downloads-view .tracks-table td.col-album-link:hover {
+  color: #ffffff;
+}
+
+#panel-downloads-view .empty-state {
+  background: #181a1f;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  padding: 52px 20px;
+}
+
+#panel-downloads-view .empty-icon-wrap {
+  background: #22252d;
+  color: #d1d5db;
+}
+
+#panel-downloads-view .btn-browser-settings.active,
+.btn-browser-settings.active {
+  color: #111317;
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+.browser-zoom-badge {
+  color: #d1d5db;
+}
+
+#btn-submit-create-playlist,
+#btn-done-add-playlist {
+  background: #ffffff;
+  color: #111317;
+  box-shadow: none;
+}
+
+#btn-submit-create-playlist:hover,
+#btn-done-add-playlist:hover {
+  background: #e5e7eb;
+  filter: none;
+}
+
+/* Inline 2-Click Delete Confirm Pill (no blocking window.confirm) */
+.row-action-btn.delete-btn.confirming {
+  width: auto;
+  padding: 0 9px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+}
+
+/* Purposeful subtle row entrance (capped in JS) */
+@keyframes dlRowIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+#panel-downloads-view .tracks-table tbody tr.dl-row-enter {
+  animation: dlRowIn 170ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* UX Audit Polish (v1.0.24-r) */
+#dl-folder-path {
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.74rem;
+}
+
+#input-download-url {
+  text-overflow: ellipsis;
+}
+
+.toggle-pill {
+  white-space: nowrap;
+}
+
+#panel-downloads-view .tracks-table-container.is-empty .tracks-table thead {
+  display: none;
+}
+
+#btn-toggle-select-mode.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.runtime-player-bar.is-idle .player-ctrl-btn,
+.runtime-player-bar.is-idle .player-play-btn {
+  opacity: 0.55;
+}
+
+@media (max-width: 1040px) {
+  .app-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .header-center {
+    display: none;
+  }
+}
+
+@media (max-width: 980px) {
+  #panel-downloads-view .download-bar-card {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  #panel-downloads-view .download-bar-card .input-group {
+    flex: 1 1 100%;
+    min-width: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    padding-bottom: 6px;
+  }
+
+  #panel-downloads-view .download-bar-card .custom-select-wrapper {
+    flex: 1 1 auto;
+    min-width: 160px;
+  }
+
+  #panel-downloads-view .download-bar-card .download-type-toggles {
+    flex-shrink: 0;
+  }
 }
 
 /* ==========================================================================

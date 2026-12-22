@@ -107,6 +107,98 @@ pub struct DeleteTracksResult {
     pub filenames: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskFileEntry {
+    pub filename: String,
+    pub size_bytes: u64,
+    pub modified_unix_secs: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileReport {
+    pub changed: bool,
+    pub removed_ids: Vec<Value>,
+    pub added_filenames: Vec<String>,
+}
+
+const SUPPORTED_MEDIA_EXTENSIONS: &[&str] = &[
+    "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "mp4", "m4v", "webm", "mkv",
+];
+
+fn is_supported_disk_media(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    if lower.is_empty()
+        || lower.starts_with('.')
+        || lower.ends_with(".part")
+        || lower.ends_with(".ytdl")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".temp")
+        || lower.contains(".tagged.")
+    {
+        return false;
+    }
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    SUPPORTED_MEDIA_EXTENSIONS.contains(&ext.as_str())
+}
+
+fn stable_disk_hash(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn strip_trailing_yt_id(stem: &str) -> &str {
+    let trimmed = stem.trim();
+    if let Some(open) = trimmed.rfind(" [") {
+        if trimmed.ends_with(']') {
+            let inner = &trimmed[open + 2..trimmed.len() - 1];
+            let valid_len = (6..=16).contains(&inner.len());
+            let valid_chars = inner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if valid_len && valid_chars {
+                return trimmed[..open].trim();
+            }
+        }
+    }
+    trimmed
+}
+
+fn parse_disk_track_title_artist(filename: &str) -> (String, String, String) {
+    let path = Path::new(filename);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_uppercase())
+        .unwrap_or_else(|| "MP3".to_owned());
+    let raw_stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(filename)
+        .replace('_', " ");
+    let cleaned = strip_trailing_yt_id(&raw_stem);
+    if let Some((artist, title)) = cleaned.split_once(" - ") {
+        let a = artist.trim();
+        let t = title.trim();
+        if !a.is_empty() && !t.is_empty() {
+            return (t.to_owned(), a.to_owned(), ext);
+        }
+    }
+    let final_title = if cleaned.is_empty() {
+        filename.to_owned()
+    } else {
+        cleaned.to_owned()
+    };
+    (final_title, "Local File".to_owned(), ext)
+}
+
 impl LibraryDocument {
     /// Read an explicitly supplied library path. A missing file means a new,
     /// empty library; malformed files return an error and are never replaced.
@@ -360,15 +452,195 @@ impl LibraryDocument {
         Ok(filename)
     }
 
-    /// Add or append a new track to the library document.
-    pub fn add_track(&mut self, track: Value) {
-        if let Some(id) = track.get("id") {
-            if !self.tracks.iter().any(|t| t.get("id") == Some(id)) {
-                self.tracks.push(track);
+    /// Add or update a track, deduplicating by exact filename or ID so
+    /// re-downloads preserve playlist memberships and stay at index 0.
+    pub fn add_track(&mut self, mut track: Value) {
+        let incoming_filename = track
+            .get("filename")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let incoming_id = track.get("id").cloned();
+
+        let existing_idx = self.tracks.iter().position(|existing| {
+            if Self::is_built_in_track(existing) {
+                return false;
             }
-        } else {
-            self.tracks.push(track);
+            if let Some(ref fname) = incoming_filename {
+                if existing.get("filename").and_then(Value::as_str) == Some(fname.as_str()) {
+                    return true;
+                }
+            }
+            if let Some(ref id) = incoming_id {
+                if !id.is_null() && existing.get("id") == Some(id) {
+                    return true;
+                }
+            }
+            false
+        });
+
+        if let Some(idx) = existing_idx {
+            let mut merged = self.tracks.remove(idx);
+            let preserved_id = merged.get("id").cloned();
+            if let (Some(dst), Some(src)) = (merged.as_object_mut(), track.as_object_mut()) {
+                for (k, v) in std::mem::take(src) {
+                    if k == "id" {
+                        continue;
+                    }
+                    // Avoid wiping an existing playlist or cover with null/empty when updating metadata
+                    if (k == "playlist" && v.is_null())
+                        || (k == "thumbnail" && v.as_str() == Some(""))
+                    {
+                        if dst.contains_key(&k) && !dst[&k].is_null() {
+                            continue;
+                        }
+                    }
+                    dst.insert(k, v);
+                }
+                if let Some(pid) = preserved_id {
+                    dst.insert("id".to_owned(), pid);
+                }
+                self.tracks.insert(0, merged);
+                return;
+            }
         }
+
+        self.tracks.insert(0, track);
+    }
+
+    /// Reconcile `library.json` against the files currently present on disk in
+    /// the downloads folder. Removes missing tracks (and cleans playlist refs),
+    /// updates changed file sizes, deduplicates duplicate filename records, and
+    /// indexes untracked media files dropped into the folder externally.
+    pub fn reconcile_with_disk(&mut self, disk_files: &[DiskFileEntry]) -> ReconcileReport {
+        use std::collections::{HashMap, HashSet};
+
+        let mut report = ReconcileReport::default();
+        let disk_map: HashMap<&str, &DiskFileEntry> = disk_files
+            .iter()
+            .filter(|e| is_supported_disk_media(&e.filename))
+            .map(|e| (e.filename.as_str(), e))
+            .collect();
+
+        let mut seen_filenames: HashSet<String> = HashSet::new();
+        let mut retained = Vec::with_capacity(self.tracks.len());
+        let mut removed_set: Vec<Value> = Vec::new();
+
+        for mut track in self.tracks.drain(..) {
+            if Self::is_built_in_track(&track) {
+                if let Some(fname) = track.get("filename").and_then(Value::as_str) {
+                    seen_filenames.insert(fname.to_owned());
+                }
+                retained.push(track);
+                continue;
+            }
+
+            let Some(fname) = track
+                .get("filename")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+            else {
+                if let Some(id) = track.get("id").cloned() {
+                    removed_set.push(id);
+                }
+                report.changed = true;
+                continue;
+            };
+
+            let Some(disk_entry) = disk_map.get(fname.as_str()) else {
+                if let Some(id) = track.get("id").cloned() {
+                    removed_set.push(id);
+                }
+                report.changed = true;
+                continue;
+            };
+
+            if !seen_filenames.insert(fname.clone()) {
+                if let Some(id) = track.get("id").cloned() {
+                    // Only treat as removed if another surviving track doesn't share the same ID
+                    if !retained.iter().any(|r| r.get("id") == Some(&id)) {
+                        removed_set.push(id);
+                    }
+                }
+                report.changed = true;
+                continue;
+            }
+
+            let current_size = track.get("sizeBytes").and_then(Value::as_u64);
+            if current_size != Some(disk_entry.size_bytes) {
+                if let Some(obj) = track.as_object_mut() {
+                    obj.insert("sizeBytes".to_owned(), Value::from(disk_entry.size_bytes));
+                    report.changed = true;
+                }
+            }
+
+            retained.push(track);
+        }
+
+        self.tracks = retained;
+
+        if !removed_set.is_empty() {
+            for playlist in self.playlists.values_mut() {
+                if let Some(arr) = playlist.as_array_mut() {
+                    let before = arr.len();
+                    arr.retain(|id| !removed_set.iter().any(|r| r == id));
+                    if arr.len() != before {
+                        report.changed = true;
+                    }
+                }
+            }
+            report.removed_ids = removed_set;
+        }
+
+        let mut new_entries: Vec<&DiskFileEntry> = disk_map
+            .values()
+            .copied()
+            .filter(|e| !seen_filenames.contains(&e.filename))
+            .collect();
+        new_entries.sort_by(|a, b| {
+            b.modified_unix_secs
+                .cmp(&a.modified_unix_secs)
+                .then_with(|| a.filename.cmp(&b.filename))
+        });
+
+        for entry in new_entries {
+            let (title, artist, format) = parse_disk_track_title_artist(&entry.filename);
+            let hash = stable_disk_hash(&entry.filename);
+            let id = format!("disk_{hash:016x}");
+            let added_at = entry.modified_unix_secs.to_string();
+            let new_track = serde_json::json!({
+                "id": id,
+                "originalId": title,
+                "title": title,
+                "artist": artist,
+                "album": "Local Files",
+                "duration": 0,
+                "thumbnail": "",
+                "filename": entry.filename,
+                "format": format,
+                "source": "local",
+                "sizeBytes": entry.size_bytes,
+                "addedAt": added_at,
+                "playlist": Value::Null
+            });
+            self.tracks.insert(0, new_track);
+            report.added_filenames.push(entry.filename.clone());
+            report.changed = true;
+        }
+
+        let before_norm = serde_json::to_vec(&self.playlists).ok();
+        let before_tracks = serde_json::to_vec(&self.tracks).ok();
+        self.normalize_legacy_relationships();
+        if before_norm != serde_json::to_vec(&self.playlists).ok()
+            || before_tracks != serde_json::to_vec(&self.tracks).ok()
+        {
+            report.changed = true;
+        }
+
+        report
     }
 
     /// Delete a set of tracks in memory, protecting built-in tracks and
@@ -806,12 +1078,13 @@ mod tests {
     }
 
     #[test]
-    fn add_track_appends_and_prevents_duplicate_id() {
+    fn add_track_appends_and_prevents_duplicate_id_or_filename() {
         let mut document = LibraryDocument::default();
         let track1 = serde_json::json!({
             "id": "t-1",
             "title": "First Song",
-            "artist": "Artist A"
+            "artist": "Artist A",
+            "filename": "first.mp3"
         });
         document.add_track(track1.clone());
         assert_eq!(document.tracks.len(), 1);
@@ -820,12 +1093,94 @@ mod tests {
         document.add_track(track1);
         assert_eq!(document.tracks.len(), 1);
 
+        // Re-downloading same filename preserves existing ID and updates metadata
+        document.add_track(serde_json::json!({
+            "id": "t-1-new",
+            "title": "First Song (Remaster)",
+            "artist": "Artist A",
+            "filename": "first.mp3",
+            "sizeBytes": 4200
+        }));
+        assert_eq!(document.tracks.len(), 1);
+        assert_eq!(document.tracks[0]["id"], "t-1");
+        assert_eq!(document.tracks[0]["title"], "First Song (Remaster)");
+        assert_eq!(document.tracks[0]["sizeBytes"], 4200);
+
         let track2 = serde_json::json!({
             "id": "t-2",
             "title": "Second Song",
-            "artist": "Artist B"
+            "artist": "Artist B",
+            "filename": "second.mp3"
         });
         document.add_track(track2);
         assert_eq!(document.tracks.len(), 2);
+        assert_eq!(document.tracks[0]["id"], "t-2");
+    }
+
+    #[test]
+    fn reconcile_with_disk_removes_deleted_files_and_cleans_playlists() {
+        let mut document: LibraryDocument = serde_json::from_value(serde_json::json!({
+            "tracks": [
+                {"id": "builtin", "title": "Never Gonna Give You Up", "filename": "missing-builtin.mp3"},
+                {"id": "kept", "title": "Kept Song", "filename": "kept.mp3", "sizeBytes": 100},
+                {"id": "gone", "title": "Deleted Song", "filename": "gone.mp3", "sizeBytes": 200}
+            ],
+            "playlists": {
+                "Road": ["kept", "gone"]
+            }
+        }))
+        .unwrap();
+
+        let report = document.reconcile_with_disk(&[DiskFileEntry {
+            filename: "kept.mp3".to_owned(),
+            size_bytes: 512,
+            modified_unix_secs: 1000,
+        }]);
+
+        assert!(report.changed);
+        assert_eq!(report.removed_ids, vec![serde_json::json!("gone")]);
+        assert!(report.added_filenames.is_empty());
+        assert_eq!(document.tracks.len(), 2);
+        assert_eq!(document.tracks[1]["sizeBytes"], 512);
+        assert_eq!(document.playlists["Road"], serde_json::json!(["kept"]));
+    }
+
+    #[test]
+    fn reconcile_with_disk_indexes_new_media_idempotently_and_skips_temp_files() {
+        let mut document = LibraryDocument::default();
+        let disk = vec![
+            DiskFileEntry {
+                filename: "Daft Punk - One More Time [abc123def45].mp3".to_owned(),
+                size_bytes: 4096,
+                modified_unix_secs: 2000,
+            },
+            DiskFileEntry {
+                filename: "partial.mp3.part".to_owned(),
+                size_bytes: 500,
+                modified_unix_secs: 2001,
+            },
+            DiskFileEntry {
+                filename: "song.tagged.mp3".to_owned(),
+                size_bytes: 600,
+                modified_unix_secs: 2002,
+            },
+        ];
+
+        let first = document.reconcile_with_disk(&disk);
+        assert!(first.changed);
+        assert_eq!(
+            first.added_filenames,
+            vec!["Daft Punk - One More Time [abc123def45].mp3"]
+        );
+        assert_eq!(document.tracks.len(), 1);
+        assert_eq!(document.tracks[0]["title"], "One More Time");
+        assert_eq!(document.tracks[0]["artist"], "Daft Punk");
+        assert_eq!(document.tracks[0]["format"], "MP3");
+
+        let second = document.reconcile_with_disk(&disk);
+        assert!(!second.changed);
+        assert!(second.added_filenames.is_empty());
+        assert!(second.removed_ids.is_empty());
+        assert_eq!(document.tracks.len(), 1);
     }
 }
