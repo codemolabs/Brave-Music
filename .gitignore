@@ -43,6 +43,7 @@ yarn-error.log*
 
 # Runtime data / local cache
 .cache/
+Install/Linux/.cache/
 .tmp/
 .auth-probe/
 

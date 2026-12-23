@@ -814,6 +814,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnAuthSync.title = isAnyAuth ? 'Sign In & Account (Connected)' : 'Sign In & Account';
       }
 
+      const caps = status.capabilities || {};
       const showSecondary = Boolean(caps.hostSyncAvailable);
       if (btnYtmInAppSignin) btnYtmInAppSignin.style.display = showSecondary ? 'block' : 'none';
       if (btnSpotifyInAppSignin) btnSpotifyInAppSignin.style.display = showSecondary ? 'block' : 'none';

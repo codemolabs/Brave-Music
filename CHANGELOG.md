@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.38-r] - 2026-12-23
+
+### Fixed
+- **Snap Non-Electron Standalone Auth Window (`Install/Linux/build-snap.sh`, `YTMDevtoolsAuthService.js`, `app.js`)**:
+  - Staged genuine open-source Mozilla Firefox (`$APP_DIR/auth-browser`) inside `brave-music` strict Snap packages so YouTube Music / Google Sign-In and Spotify `"Continue with Google"` launch in a real non-Electron browser window just like the `.deb` package, resolving Google's `"This browser or app may not be secure"` (`rrk=46`) rejection inside Electron `BrowserWindow`.
+  - Added Firefox profile bootstrap (`_prepareFirefoxAuthProfile`, bypassing first-run Terms of Use/welcome dialogs and seeding pre-OAuth cookies when transitioning from Spotify) and live SQLite WAL cookie extraction (`_readFirefoxProfileCookies` / `_startFirefoxAuthPopup`) syncing authenticated sessions cleanly back into `persist:bravemusic`.
+  - Fixed `ReferenceError: caps is not defined` in `src/js/app.js` `refreshAuthStatusUIOnce()` so account status updates and saved session cards never bail silently.
+
+---
+
 ## [1.0.37-r] - 2026-12-23
 
 ### Fixed

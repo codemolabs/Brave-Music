@@ -1,6 +1,6 @@
 name: brave-music
 base: core24
-version: '1.0.37-r'
+version: '1.0.38-r'
 summary: Spotify Original Web Player, YouTube Music & Offline Downloads
 description: |
   Brave Music is an open-source Linux desktop player built on CastLabs Chromium

@@ -32,6 +32,41 @@ chmod 755 "$APP_DIR/electron/electron"
 chmod 755 "$APP_DIR/backend/bin/brave-music-engine" "$APP_DIR/backend/bin/yt-dlp" "$APP_DIR/backend/bin/node" \
   "$APP_DIR/backend/bin/qjs" "$APP_DIR/backend/bin/ffmpeg" "$APP_DIR/backend/bin/ffprobe"
 chmod -R a+rX "$APP_DIR"
+
+# Stage genuine Mozilla Firefox auth browser so strict Snap confinement uses a real
+# non-Electron sign-in window for Google/YouTube/Spotify instead of Electron BrowserWindow.
+CACHE_DIR="$SCRIPT_DIR/.cache"
+mkdir -p "$CACHE_DIR"
+FF_DEB="$CACHE_DIR/firefox-auth.deb"
+if [[ ! -s "$FF_DEB" && -s "/tmp/firefox-auth.deb" ]]; then
+  cp "/tmp/firefox-auth.deb" "$FF_DEB"
+fi
+if [[ ! -s "$FF_DEB" ]]; then
+  echo "Fetching Mozilla Firefox Linux package for Snap auth browser..."
+  LATEST_FF_PATH="$(curl -fsSL --retry 3 "https://packages.mozilla.org/apt/dists/mozilla/main/binary-amd64/Packages" \
+    | awk '/^Package: firefox$/{f=1} f && /^Filename:/{fn=$2} f && /^$/{f=0} END{print fn}')"
+  if [[ -z "$LATEST_FF_PATH" ]]; then
+    echo "Failed to resolve Mozilla Firefox package path from packages.mozilla.org" >&2
+    exit 1
+  fi
+  curl -fsSL --retry 3 -o "$FF_DEB.tmp" "https://packages.mozilla.org/apt/${LATEST_FF_PATH}"
+  mv "$FF_DEB.tmp" "$FF_DEB"
+fi
+
+FF_EXTRACT_TMP="$SCRIPT_DIR/dist/ff-extract-tmp"
+rm -rf "$FF_EXTRACT_TMP" "$APP_DIR/auth-browser"
+mkdir -p "$FF_EXTRACT_TMP"
+dpkg-deb -x "$FF_DEB" "$FF_EXTRACT_TMP"
+cp -a "$FF_EXTRACT_TMP/usr/lib/firefox" "$APP_DIR/auth-browser"
+rm -rf "$FF_EXTRACT_TMP"
+rm -f "$APP_DIR/auth-browser/crashreporter" \
+      "$APP_DIR/auth-browser/crashhelper" \
+      "$APP_DIR/auth-browser/minidump-analyzer" \
+      "$APP_DIR/auth-browser/pingsender" \
+      "$APP_DIR/auth-browser/updater"
+chmod 755 "$APP_DIR/auth-browser/firefox" "$APP_DIR/auth-browser/firefox-bin"
+chmod -R a+rX "$APP_DIR/auth-browser"
+
 chmod -R u+w "$STAGE_DIR"
 
 cp "$ROOT_DIR/snap/brave-music-snap" "$STAGE_DIR/bin/brave-music-snap"

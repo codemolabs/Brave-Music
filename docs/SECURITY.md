@@ -8,7 +8,7 @@ Codemo Open Source Labs (Codemo OSL) takes the security and privacy of Brave Mus
 
 | Version | Supported | Status |
 | :--- | :--- | :--- |
-| `1.0.x` | Yes | Active Release (`1.0.37-r`) |
+| `1.0.x` | Yes | Active Release (`1.0.38-r`) |
 | `< 1.0` | No | Unsupported Development Builds |
 
 ---
@@ -37,8 +37,8 @@ Do not open public GitHub issues for undisclosed vulnerabilities.
 - Debian (`.deb`) post-install hooks register a dedicated AppArmor profile (`/etc/apparmor.d/brave-music`) so Chromium user namespaces (`chrome-sandbox` / `userns`) function without requiring `--no-sandbox` on host `.deb` installs.
 
 ### Authentication & Cookie Handling (`YTMDevtoolsAuthService`)
-- External Google sign-in spawns a temporary isolated browser profile under the system Chrome/Chromium binary monitored solely over loopback Chrome DevTools Protocol (`127.0.0.1`), syncs authenticated provider cookies into `persist:bravemusic`, and cleans temporary profile locks/locks cleanly.
-- Logging out via `logoutService()` removes persisted auth metadata (`user_accounts.json`) and clears domain session cookies from both the active Electron partition and cached sign-in profiles.
+- External Google sign-in spawns an isolated non-Electron browser profile (host Chrome/Chromium over loopback CDP on `.deb`/desktop builds, or the bundled Mozilla Firefox `auth-browser` inside strict Snap confinement monitored via read-only `cookies.sqlite` snapshots), syncs authenticated provider cookies into `persist:bravemusic`, and cleans temporary profile locks cleanly.
+- Logging out via `logoutService()` removes persisted auth metadata (`user_accounts.json`) and clears domain session cookies from both the active Electron partition and cached sign-in profiles (including `-ff` Firefox auth profiles).
 
 ### Rust Library & Local Execution (`crates/brave-music-core`, `backend/bin/`)
 - Library persistence in `crates/brave-music-core` uses atomic temp-file replacement (`save_atomic` via `tempfile`) so partial writes cannot corrupt `library.json`.

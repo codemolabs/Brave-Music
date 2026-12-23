@@ -1,6 +1,11 @@
 const { app, components, BrowserWindow, ipcMain, shell, session, Menu, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
+if (app) {
+  try {
+    app.setPath('userData', path.join(app.getPath('appData'), 'brave-music'));
+  } catch (_) {}
+}
 const backend = require('./backend');
 const appConfig = require('./backend/config/appConfig');
 
@@ -94,10 +99,7 @@ if (app) {
     }
   });
 
-  // Preserve ~/.config/brave-music userData path while giving desktop launchers proper Brave Music identity
-  try {
-    app.setPath('userData', path.join(app.getPath('appData'), 'brave-music'));
-  } catch (_) {}
+  // Preserve desktop launcher identity for Brave Music
   app.name = 'Brave Music';
   if (typeof app.setName === 'function') {
     app.setName('Brave Music');
@@ -282,6 +284,19 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     } catch (_) {}
   };
 
+  const maybeHandoffGoogleAuth = (e, reqUrl) => {
+    if (!reqUrl || typeof reqUrl !== 'string') return false;
+    const lower = reqUrl.toLowerCase();
+    // Hand off Google login (direct nav or 302 server redirect from Spotify) to non-Electron auth browser.
+    if (!lower.includes('/logout') && isGoogleAuthRequestUrl(reqUrl) && canUseExternalCdpBrowser()) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      closeInteractiveAuthWindow();
+      launchPreferredGoogleAuth({ service: normalizedService, url: reqUrl });
+      return true;
+    }
+    return false;
+  };
+
   authWin.webContents.on('did-finish-load', () => {
     const cur = (authWin.webContents.getURL() || '').toLowerCase();
     if (cur.includes('accounts.google.') && (cur.includes('/signin/rejected') || cur.includes('/v3/signin/rejected'))) {
@@ -299,20 +314,14 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
       }
       return;
     }
+    if (maybeHandoffGoogleAuth(null, authWin.webContents.getURL() || '')) {
+      return;
+    }
     checkAuthCompletion();
   });
   authWin.webContents.on('did-navigate-in-page', checkAuthCompletion);
-
-  authWin.webContents.on('will-navigate', (e, reqUrl) => {
-    if (!reqUrl || typeof reqUrl !== 'string') return;
-    const lower = reqUrl.toLowerCase();
-    // Hand off to external Chrome CDP only when an executable browser exists outside strict Snap confinement.
-    if (!lower.includes('/logout') && isGoogleAuthRequestUrl(reqUrl) && canUseExternalCdpBrowser()) {
-      e.preventDefault();
-      closeInteractiveAuthWindow();
-      launchPreferredGoogleAuth({ service: normalizedService, url: reqUrl });
-    }
-  });
+  authWin.webContents.on('will-navigate', maybeHandoffGoogleAuth);
+  authWin.webContents.on('will-redirect', maybeHandoffGoogleAuth);
 
   // Preserve window.opener for federated OAuth popups (Continue with Apple / Facebook / Captcha); hand Google off only when external CDP exists.
   authWin.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
@@ -634,8 +643,8 @@ app.on('web-contents-created', (_event, contents) => {
       return { action: 'deny' };
     });
 
-    // Pop out accounts.google.* top-level navigations into separate Chrome/Brave popup browser (Google blocks embedded webviews).
-    contents.on('will-navigate', (e, reqUrl) => {
+    // Pop out accounts.google.* top-level navigations & server redirects into separate non-Electron auth browser.
+    const handleWebviewGoogleNav = (e, reqUrl) => {
       if (!reqUrl || typeof reqUrl !== 'string') return;
       const lower = reqUrl.toLowerCase();
 
@@ -658,7 +667,9 @@ app.on('web-contents-created', (_event, contents) => {
           url: reqUrl
         });
       }
-    });
+    };
+    contents.on('will-navigate', handleWebviewGoogleNav);
+    contents.on('will-redirect', handleWebviewGoogleNav);
   }
 });
 

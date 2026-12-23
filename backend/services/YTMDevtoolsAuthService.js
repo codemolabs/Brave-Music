@@ -1,4 +1,4 @@
-const { spawn, execSync } = require('child_process');
+const { spawn, execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -66,7 +66,10 @@ class YTMDevtoolsAuthService {
 
   _clearProfileCookies(profileDir) {
     if (!profileDir) return;
-    for (const rel of ['Default/Cookies', 'Default/Cookies-journal', 'Default/Network/Cookies', 'Default/Network/Cookies-journal']) {
+    for (const rel of [
+      'Default/Cookies', 'Default/Cookies-journal', 'Default/Network/Cookies', 'Default/Network/Cookies-journal',
+      'cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm'
+    ]) {
       const target = path.join(profileDir, rel);
       try {
         if (fs.existsSync(target)) fs.unlinkSync(target);
@@ -157,6 +160,20 @@ class YTMDevtoolsAuthService {
     }
   }
 
+  getBundledAuthBrowserPath() {
+    const candidates = [
+      path.join(__dirname, '..', '..', 'auth-browser', 'firefox'),
+      path.join(path.dirname(process.execPath), '..', 'auth-browser', 'firefox')
+    ];
+    for (const candidate of candidates) {
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch (_) {}
+    }
+    return '';
+  }
+
   hasExternalCdpBrowser() {
     return this.detectBrowsers().length > 0;
   }
@@ -181,7 +198,7 @@ class YTMDevtoolsAuthService {
     ];
     for (const bin of chromeCandidates) {
       if (this.isExecutableBrowser(bin)) {
-        list.push({ id: 'chrome', name: 'Google Chrome', path: bin });
+        list.push({ id: 'chrome', kind: 'cdp', name: 'Google Chrome', path: bin });
         break;
       }
     }
@@ -199,7 +216,7 @@ class YTMDevtoolsAuthService {
     ];
     for (const bin of braveCandidates) {
       if (this.isExecutableBrowser(bin)) {
-        list.push({ id: 'brave', name: 'Brave Browser', path: bin });
+        list.push({ id: 'brave', kind: 'cdp', name: 'Brave Browser', path: bin });
         break;
       }
     }
@@ -215,7 +232,7 @@ class YTMDevtoolsAuthService {
     ];
     for (const bin of edgeCandidates) {
       if (this.isExecutableBrowser(bin)) {
-        list.push({ id: 'edge', name: 'Microsoft Edge', path: bin });
+        list.push({ id: 'edge', kind: 'cdp', name: 'Microsoft Edge', path: bin });
         break;
       }
     }
@@ -231,8 +248,25 @@ class YTMDevtoolsAuthService {
     ];
     for (const bin of chromiumCandidates) {
       if (this.isExecutableBrowser(bin)) {
-        list.push({ id: 'chromium', name: 'Chromium', path: bin });
+        list.push({ id: 'chromium', kind: 'cdp', name: 'Chromium', path: bin });
         break;
+      }
+    }
+
+    // Bundled or host Mozilla Firefox (genuine non-Electron browser inside strict Snap confinement)
+    const bundledFirefox = this.getBundledAuthBrowserPath();
+    if (bundledFirefox) {
+      list.push({ id: 'firefox', kind: 'firefox', name: 'Mozilla Firefox', path: bundledFirefox });
+    } else {
+      const ffCandidates = isWin ? [
+        path.join(progFiles, 'Mozilla Firefox', 'firefox.exe'),
+        path.join(progFilesX86, 'Mozilla Firefox', 'firefox.exe')
+      ] : ['/usr/bin/firefox', '/usr/bin/firefox-esr'];
+      for (const bin of ffCandidates) {
+        if (this.isExecutableBrowser(bin)) {
+          list.push({ id: 'firefox', kind: 'firefox', name: 'Mozilla Firefox', path: bin });
+          break;
+        }
       }
     }
 
@@ -362,9 +396,15 @@ class YTMDevtoolsAuthService {
         ? 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F'
         : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F');
 
-    // Prefer launching a genuine separate Chromium/Chrome/Brave app popup window via CDP so Google passes trust checks natively.
+    // Prefer launching a genuine separate browser popup window (Chrome/Brave/Edge/Chromium CDP, or Firefox in Snap) so Google passes trust checks natively.
     const detected = this.detectBrowsers();
-    const externalBrowser = detected.find((b) => !b.path.startsWith('/snap/')) || detected[0] || null;
+    const externalBrowser = detected.find((b) => b.kind === 'cdp' && !b.path.startsWith('/snap/'))
+      || detected.find((b) => b.kind === 'cdp')
+      || detected[0]
+      || null;
+    if (preferredBrowser !== 'in-app' && externalBrowser && externalBrowser.kind === 'firefox') {
+      return await this._startFirefoxAuthPopup(externalBrowser, normalizedService, targetUrl, attemptId);
+    }
     if (preferredBrowser !== 'in-app' && externalBrowser) {
       let cdpConnected = false;
       try {
@@ -615,6 +655,307 @@ class YTMDevtoolsAuthService {
         ? `Sign-in timed out (${lastError}). Try Secure In-App Sign-In or Emergency Cookies (.json) import.`
         : 'Sign-in timed out. Please complete login inside the Sign-In window or use Emergency Cookies (.json) import.'
     );
+  }
+
+  _cleanFirefoxProfileLocks(profileDir) {
+    if (!profileDir || !fs.existsSync(profileDir)) return;
+    for (const name of ['.parentlock', 'parent.lock', 'lock']) {
+      try {
+        fs.rmSync(path.join(profileDir, name), { force: true });
+      } catch (_) {}
+    }
+  }
+
+  _prepareFirefoxAuthProfile(profileDir, seedCookies = []) {
+    fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+    this._cleanFirefoxProfileLocks(profileDir);
+
+    const userJs = [
+      'user_pref("termsofuse.bypassNotification", true);',
+      'user_pref("termsofuse.acceptedVersion", 99);',
+      'user_pref("termsofuse.acceptedDate", "1798040000000");',
+      'user_pref("termsofuse.firstAcceptedDate", "1798040000000");',
+      'user_pref("browser.shell.checkDefaultBrowser", false);',
+      'user_pref("browser.aboutwelcome.enabled", false);',
+      'user_pref("startup.homepage_welcome_url", "");',
+      'user_pref("startup.homepage_welcome_url.additional", "");',
+      'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+      'user_pref("toolkit.telemetry.enabled", false);',
+      'user_pref("browser.tabs.warnOnClose", false);',
+      'user_pref("browser.sessionstore.resume_from_crash", false);',
+      'user_pref("signon.rememberSignons", false);',
+      'user_pref("signon.autofillForms", false);',
+      'user_pref("privacy.resistFingerprinting", false);',
+      'user_pref("ui.systemUsesDarkTheme", 1);',
+      ''
+    ].join('\n');
+    fs.writeFileSync(path.join(profileDir, 'user.js'), userJs, { mode: 0o600 });
+
+    const xulStorePath = path.join(profileDir, 'xulstore.json');
+    if (!fs.existsSync(xulStorePath)) {
+      fs.writeFileSync(xulStorePath, JSON.stringify({
+        'chrome://browser/content/browser.xhtml': {
+          'main-window': { width: '560', height: '720', sizemode: 'normal' }
+        }
+      }), { mode: 0o600 });
+    }
+
+    if (Array.isArray(seedCookies) && seedCookies.length > 0) {
+      const pySeed = [
+        'import sqlite3, json, sys, os, time',
+        'db_path = sys.argv[1]',
+        'cookies = json.loads(sys.stdin.read() or "[]")',
+        'conn = sqlite3.connect(db_path)',
+        'conn.execute("PRAGMA journal_mode=WAL")',
+        'conn.execute("PRAGMA user_version=17")',
+        'conn.execute("""CREATE TABLE IF NOT EXISTS moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT \'\', name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER, isHttpOnly INTEGER, inBrowserElement INTEGER DEFAULT 0, sameSite INTEGER DEFAULT 0, schemeMap INTEGER DEFAULT 0, isPartitionedAttributeSet INTEGER DEFAULT 0, updateTime INTEGER, CONSTRAINT moz_uniqueid UNIQUE (name, host, path, originAttributes))""")',
+        'now_us = int(time.time() * 1000000)',
+        'default_exp = int(time.time()) + 86400 * 30',
+        'for c in cookies:',
+        '    name = c.get("name") or ""',
+        '    val = c.get("value") or ""',
+        '    host = c.get("domain") or ""',
+        '    if not host and c.get("url"):',
+        '        from urllib.parse import urlparse',
+        '        host = urlparse(c["url"]).hostname or ""',
+        '    if not name or not host: continue',
+        '    cpath = c.get("path") or "/"',
+        '    exp = int(c.get("expires") or default_exp)',
+        '    sec = 1 if c.get("secure") else 0',
+        '    httponly = 1 if c.get("httpOnly") else 0',
+        '    ss_raw = str(c.get("sameSite") or "").lower()',
+        '    ss = 2 if ss_raw == "strict" else (1 if ss_raw == "lax" else 0)',
+        '    smap = 2 if sec else 1',
+        '    conn.execute("INSERT OR REPLACE INTO moz_cookies (originAttributes, name, value, host, path, expiry, lastAccessed, creationTime, isSecure, isHttpOnly, inBrowserElement, sameSite, schemeMap, isPartitionedAttributeSet, updateTime) VALUES (\'\', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?)", (name, val, host, cpath, exp, now_us, sec, httponly, ss, smap, now_us))',
+        'conn.commit()',
+        'conn.close()'
+      ].join('\n');
+      try {
+        execFileSync('python3', ['-c', pySeed, path.join(profileDir, 'cookies.sqlite')], {
+          input: JSON.stringify(seedCookies),
+          encoding: 'utf8',
+          timeout: 5000
+        });
+      } catch (err) {
+        console.warn('[Firefox-Auth] Seed cookies notice:', err.message);
+      }
+    }
+  }
+
+  _readFirefoxProfileCookies(profileDir) {
+    const dbPath = path.join(profileDir, 'cookies.sqlite');
+    if (!fs.existsSync(dbPath)) return [];
+    const pyRead = [
+      'import sqlite3, shutil, tempfile, os, json, sys',
+      'p = sys.argv[1]',
+      'if not os.path.exists(p): print("[]"); sys.exit(0)',
+      'td = tempfile.mkdtemp()',
+      'try:',
+      '    for suf in ("", "-wal", "-shm"):',
+      '        if os.path.exists(p + suf): shutil.copy2(p + suf, os.path.join(td, "c.sqlite" + suf))',
+      '    conn = sqlite3.connect(os.path.join(td, "c.sqlite"))',
+      '    rows = conn.execute("SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies WHERE originAttributes = \'\'").fetchall()',
+      '    conn.close()',
+      '    out = []',
+      '    for host, name, value, cpath, expiry, sec, httponly, ss in rows:',
+      '        ss_low = int(ss or 0) & 3',
+      '        same_site = "strict" if ss_low == 2 else ("lax" if ss_low == 1 else ("no_restriction" if sec else "unspecified"))',
+      '        clean_host = (host or "").lstrip(".")',
+      '        proto = "https://" if sec else "http://"',
+      '        out.append({"domain": host, "url": f"{proto}{clean_host}{cpath or \'/\'}", "name": name, "value": value, "path": cpath or "/", "expires": int(expiry or 0), "secure": bool(sec), "httpOnly": bool(httponly), "sameSite": same_site})',
+      '    print(json.dumps(out))',
+      'except Exception:',
+      '    print("[]")',
+      'finally:',
+      '    shutil.rmtree(td, ignore_errors=True)'
+    ].join('\n');
+    try {
+      const raw = execFileSync('python3', ['-c', pyRead, dbPath], {
+        encoding: 'utf8',
+        timeout: 4000,
+        maxBuffer: 8 * 1024 * 1024
+      });
+      const parsed = JSON.parse(raw || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  _evaluateFirefoxCookieAuthState(cookies, service) {
+    if (service === 'spotify') {
+      const spCookies = cookies.filter((c) => {
+        const h = this._extractCookieHost(c);
+        return h === 'spotify.com' || h.endsWith('.spotify.com');
+      });
+      return spCookies.some((c) => c.name === 'sp_dc' && c.value);
+    }
+
+    const ytCookies = cookies.filter((c) => {
+      const h = this._extractCookieHost(c);
+      return h === 'youtube.com' || h.endsWith('.youtube.com');
+    });
+    const googleCookies = cookies.filter((c) => {
+      const h = this._extractCookieHost(c);
+      return h === 'google.com' || h.endsWith('.google.com');
+    });
+    const hasGoogleAuth =
+      googleCookies.some((c) => c.name === '__Secure-3PAPISID' && c.value) ||
+      googleCookies.some((c) => c.name === '__Secure-1PAPISID' && c.value) ||
+      (googleCookies.some((c) => c.name === 'SAPISID' && c.value) && googleCookies.some((c) => c.name === 'SID' && c.value));
+    const hasYoutubeAuth =
+      ytCookies.some((c) => c.name === 'LOGIN_INFO' && c.value) &&
+      ytCookies.some((c) => (c.name === 'SAPISID' || c.name === '__Secure-3PAPISID' || c.name === '__Secure-1PAPISID') && c.value);
+    return hasGoogleAuth && hasYoutubeAuth;
+  }
+
+  async _startFirefoxAuthPopup(browserInfo, normalizedService, targetUrl, attemptId) {
+    const isSpotify = normalizedService === 'spotify';
+    const profileDir = isSpotify ? `${this.spotifyProfileDir}-ff` : `${this.ytmProfileDir}-ff`;
+    this._clearProfileCookies(profileDir);
+    const seedCookies = (isSpotify && /accounts\.google\./i.test(targetUrl))
+      ? await this._getPartitionSeedCookies('spotify')
+      : [];
+    this._prepareFirefoxAuthProfile(profileDir, seedCookies);
+
+    const childEnv = { ...process.env };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    delete childEnv.ELECTRON_NO_ATTACH_CONSOLE;
+    if (!childEnv.WAYLAND_DISPLAY && childEnv.DISPLAY) {
+      childEnv.GDK_BACKEND = 'x11';
+      childEnv.MOZ_ENABLE_WAYLAND = '0';
+    }
+
+    let spawnError = null;
+    const child = spawn(browserInfo.path, [
+      '--no-remote',
+      '--profile', profileDir,
+      '--width', '560',
+      '--height', '720',
+      '--new-window',
+      targetUrl
+    ], {
+      env: childEnv,
+      stdio: 'ignore'
+    });
+    child.on('error', (err) => {
+      spawnError = err;
+      if (this.activeProcess === child) this.activeProcess = null;
+    });
+    this.activeProcess = child;
+
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    if (spawnError) throw spawnError;
+
+    this._notify('status', {
+      service: normalizedService,
+      state: 'waiting_login',
+      mode: 'external-firefox',
+      message: `Opened ${browserInfo.name} sign-in popup. Finish sign-in there and Brave Music will sync automatically.`
+    });
+
+    const result = await new Promise((resolve, reject) => {
+      let finished = false;
+      let finalizing = false;
+      let settleTimer = null;
+      let safetyTimer = null;
+
+      const cleanup = () => {
+        if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+        if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+        if (this.activePollInterval) { clearInterval(this.activePollInterval); this.activePollInterval = null; }
+        child.removeListener('exit', onExit);
+        if (this.activeProcess === child) this.activeProcess = null;
+        try { child.kill('SIGTERM'); } catch (_) {}
+      };
+
+      const onExit = () => {
+        if (!finished && !finalizing) {
+          finished = true;
+          cleanup();
+          if (attemptId !== this.loginAttemptId) {
+            reject(new Error('Sign-in cancelled.'));
+            return;
+          }
+          const err = new Error('Sign-in browser popup was closed before completing login.');
+          err.userClosed = true;
+          this._notify('status', {
+            service: normalizedService,
+            state: 'error',
+            message: err.message
+          });
+          reject(err);
+        }
+      };
+      child.once('exit', onExit);
+
+      const finalize = async () => {
+        if (finished) return;
+        finished = true;
+        try {
+          this._notify('status', {
+            service: normalizedService,
+            state: 'syncing',
+            message: 'Sign-in detected! Syncing session cookies…'
+          });
+          const cookies = this._readFirefoxProfileCookies(profileDir);
+          const injected = await this._injectCdpCookies(cookies, normalizedService);
+          cleanup();
+          this._notify('status', {
+            service: normalizedService,
+            state: 'complete',
+            count: injected.count,
+            message: 'Sign-in complete! Session applied.'
+          });
+          resolve(injected);
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+
+      this.activePollInterval = setInterval(() => {
+        if (finished || finalizing) return;
+        if (attemptId !== this.loginAttemptId) {
+          finished = true;
+          cleanup();
+          reject(new Error('Sign-in cancelled.'));
+          return;
+        }
+        const cookies = this._readFirefoxProfileCookies(profileDir);
+        if (cookies.length > 0 && this._evaluateFirefoxCookieAuthState(cookies, normalizedService)) {
+          finalizing = true;
+          this._notify('status', {
+            service: normalizedService,
+            state: 'syncing',
+            message: 'Completing account handoff into Brave Music…'
+          });
+          settleTimer = setTimeout(finalize, 1200);
+        }
+      }, 850);
+
+      safetyTimer = setTimeout(() => {
+        if (!finished) {
+          finished = true;
+          cleanup();
+          reject(new Error('Authentication timed out after 5 minutes.'));
+        }
+      }, 300000);
+    });
+
+    const account = this.saveUserAccount(normalizedService, {
+      name: isSpotify ? 'Spotify Account' : 'Google Account',
+      email: isSpotify ? 'Active Spotify Session' : 'Active Google Session',
+      authenticated: true,
+      source: 'external-browser-firefox'
+    });
+    return {
+      success: true,
+      service: normalizedService,
+      count: result?.count || 0,
+      hasLogin: true,
+      account: account.account
+    };
   }
 
   async _waitForCdpBrowserWs(port, timeoutMs = 12000) {
@@ -1345,6 +1686,7 @@ class YTMDevtoolsAuthService {
       try {
         if (fs.existsSync(this.ytmSessionPath)) fs.unlinkSync(this.ytmSessionPath);
         this._clearProfileCookies(this.ytmProfileDir);
+        this._clearProfileCookies(`${this.ytmProfileDir}-ff`);
         this.removeUserAccount('youtube');
         if (s) {
           const cookies = await s.cookies.get({});
@@ -1363,6 +1705,7 @@ class YTMDevtoolsAuthService {
       try {
         if (fs.existsSync(this.spotifySessionPath)) fs.unlinkSync(this.spotifySessionPath);
         this._clearProfileCookies(this.spotifyProfileDir);
+        this._clearProfileCookies(`${this.spotifyProfileDir}-ff`);
         this.removeUserAccount('spotify');
         if (s) {
           const cookies = await s.cookies.get({});

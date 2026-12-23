@@ -1,6 +1,6 @@
 # Developer Guide: Brave Music Architecture and Setup
 
-This guide describes the local development environment, verified runtime architecture, Rust core library, and Linux package build pipeline for Brave Music (`1.0.37-r`).
+This guide describes the local development environment, verified runtime architecture, Rust core library, and Linux package build pipeline for Brave Music (`1.0.38-r`).
 
 ---
 
@@ -44,7 +44,7 @@ graph TD
     end
 
     subgraph Backend ["Backend Controllers, Services & Rust Engine"]
-        C1[YTMDevtoolsAuthService - External Chrome CDP Sign-In]
+        C1[YTMDevtoolsAuthService - External Chrome CDP & Bundled Snap Firefox Auth]
         C2[DownloadService - yt-dlp + qjs + ffmpeg + Pathfinder/ytsearch]
         C3[LibraryService & brave-music-engine - Atomic Library Reconciliation]
         C4[StreamServer - Local HTTP Range Audio]
@@ -69,7 +69,7 @@ graph TD
 2. **Preload Bridge (`preload.js`)**
    - Exposes typed IPC channels under `window.braveApi` (`contextBridge.exposeInMainWorld('braveApi', ...)`) with `contextIsolation: true`.
 3. **Controllers & Services (`backend/controllers/`, `backend/services/`)**
-   - **Auth**: `AuthController.js`, `AuthSyncService.js`, `YTMDevtoolsAuthService.js` (external Chromium/Chrome DevTools Protocol sign-in via `_waitForCdpBrowserWs` / `_evaluateCdpAuthState` / `_injectCdpCookies` and clean cookie removal via `logoutService`), plus `OAuthPKCEService.js`.
+   - **Auth**: `AuthController.js`, `AuthSyncService.js`, `YTMDevtoolsAuthService.js` (external Chromium/Chrome DevTools Protocol sign-in on `.deb`/desktop via `_waitForCdpBrowserWs` / `_evaluateCdpAuthState` / `_injectCdpCookies`, plus bundled Mozilla Firefox non-Electron sign-in with live `cookies.sqlite` sync inside strict `.snap` confinement via `_startFirefoxAuthPopup`, and clean cookie removal via `logoutService`), plus `OAuthPKCEService.js`.
    - **Downloads & Library**: `DownloadController.js`, `DownloadService.js` (Spotify URL parsing, Pathfinder GraphQL, `sp_dc` session resolution, candidate-scored `ytsearch` matching, YouTube `RD` mix/playlist queues, ID3v2 tagging via `ffmpeg`, quiet cancellation via `cancelDownload`, and `getSmartRecommendations`), and `LibraryService.js` (`fs.watch` folder monitoring syncing external additions/deletions).
    - **Shields & Playback**: `ShieldsController.js`, `AdBlockService.js`, `BraveShieldsRules.js`, `StreamServer.js` (HTTP `206 Partial Content` streaming), `MediaController.js`, `MediaService.js`, `MprisService.js` (`org.mpris.MediaPlayer2.bravemusic`), and compatibility hook `MusikcubeService.js`.
 4. **Rust Core Crate (`crates/brave-music-core/`)**
@@ -114,13 +114,13 @@ npm run build:rust
 ```bash
 npm run build:deb
 ```
-Builds and tests `crates/brave-music-core`, bundles CastLabs Electron (`electron/brave-music`), `src/`, `backend/`, AppArmor profile setup in `DEBIAN/postinst`, desktop entry, and hicolor icons into `Install/Linux/brave-music_1.0.37-r_amd64.deb`.
+Builds and tests `crates/brave-music-core`, bundles CastLabs Electron (`electron/brave-music`), `src/`, `backend/`, AppArmor profile setup in `DEBIAN/postinst`, desktop entry, and hicolor icons into `Install/Linux/brave-music_1.0.38-r_amd64.deb`.
 
 ### Ubuntu Snap Package (`.snap`)
 ```bash
 npm run build:snap
 ```
-Tests and builds `crates/brave-music-core`, stages CastLabs Electron + `snap/brave-music-snap` + `snap/command-chain/` + `snap/hooks/configure` -> `meta/hooks/configure`, validates with `snap pack --check-skeleton`, and packs `Install/Linux/brave-music_1.0.37-r_amd64.snap`.
+Tests and builds `crates/brave-music-core`, stages CastLabs Electron + standalone Firefox `auth-browser` + `snap/brave-music-snap` + `snap/command-chain/` + `snap/hooks/configure` -> `meta/hooks/configure`, validates with `snap pack --check-skeleton`, and packs `Install/Linux/brave-music_1.0.38-r_amd64.snap`.
 
 ### Build Both Linux Packages
 ```bash
@@ -131,4 +131,4 @@ npm run build:all
 
 ## 6. Experimental Cross-Platform Prototype (`tauri-preview/`)
 
-The repository still retains an experimental Tauri v2 + WebKitGTK prototype under `tauri-preview/` for future multi-OS exploration. All official `1.0.37-r` desktop packages (`.deb`, `.snap`, and `@codemolabs/brave-music`) run on the primary CastLabs Electron + Rust `brave-music-engine` stack described above.
+The repository still retains an experimental Tauri v2 + WebKitGTK prototype under `tauri-preview/` for future multi-OS exploration. All official `1.0.38-r` desktop packages (`.deb`, `.snap`, and `@codemolabs/brave-music`) run on the primary CastLabs Electron + Rust `brave-music-engine` stack described above.

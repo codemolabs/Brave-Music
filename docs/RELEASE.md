@@ -2,6 +2,20 @@
 
 This document tracks official version releases, changelogs, binary checksums, and update schedules for Brave Music under Codemo Open Source Labs (Codemo OSL).
 
+### Release v1.0.38-r (Snap Standalone Non-Electron Auth Browser)
+
+- **Release Tag**: `v1.0.38-r`
+- **Ubuntu Snap Standalone Browser Authentication (`Install/Linux/build-snap.sh`, `YTMDevtoolsAuthService.js`, `app.js`)**:
+  - Bundled open-source Mozilla Firefox (`$APP_DIR/auth-browser`, strict-confinement compatible with `core24` + `gnome-46-2404`) inside Ubuntu Snap packages so Google / YouTube Music Sign-In and Spotify `"Continue with Google"` launch in a genuine standalone non-Electron browser window matching the Debian `.deb` flow, eliminating Google's `"This browser or app may not be secure"` (`rrk=46`) rejection inside Electron `BrowserWindow`.
+  - Added automated first-run profile setup (`_prepareFirefoxAuthProfile`, suppressing Terms of Use/welcome overlays and seeding Spotify CSRF cookies into `moz_cookies` when handing off OAuth), live WAL-safe `cookies.sqlite` sync (`_readFirefoxProfileCookies` / `_startFirefoxAuthPopup`), and fixed `caps` initialization in `refreshAuthStatusUIOnce()` (`src/js/app.js`).
+- **Official Linux Packages & Checksums (SHA-256)**:
+  - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.38-r_amd64.deb`
+    - SHA-256: `642af4ebc25bca696ae913ab351a82eebf0232e5e50d678608ff630120e83144`
+  - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.38-r_amd64.snap`
+    - SHA-256: `85fcc1a2ff5d4d2d09d096d39b49d986e29b9131b84b7`
+
+---
+
 ### Release v1.0.37-r (Snap Sign-In `EACCES` Fix & Feature Parity)
 
 - **Release Tag**: `v1.0.37-r`
