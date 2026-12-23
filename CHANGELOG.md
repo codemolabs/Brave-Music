@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.37-r] - 2026-12-23
+
+### Fixed
+- **Snap Sign-In Main-Process `EACCES` Crash & Auth Parity (`YTMDevtoolsAuthService.js`, `main.js`, `MusikcubeService.js`)**:
+  - Updated `YTMDevtoolsAuthService.detectBrowsers()` (`isExecutableBrowser`) to verify executable permissions (`X_OK`) and skip cross-snap `/snap/` & `/var/lib/snapd/snap/` binaries inside strict Snap confinement (`process.env.SNAP`) where `execve` is denied by AppArmor.
+  - Added immediate `child.on('error')` handling around external browser `spawn()` in `startCdpLogin()` and `musikcubed` daemon `spawn()` in `MusikcubeService.start()` so denied spawns fall back seamlessly without unhandled main-process exceptions.
+  - Fixed `openInteractiveAuthWindow` (`main.js`) so Google Sign-In and Spotify `"Continue with Google"` flows stay cleanly inside Brave Music's `persist:bravemusic` Sign-In window whenever no external CDP browser exists, eliminating redirect/reopen loops and ensuring saved Spotify session metadata syncs cleanly.
+
+---
+
 ## [1.0.36-r] - 2026-12-22
 
 ### Fixed

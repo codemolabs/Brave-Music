@@ -81,6 +81,13 @@ class MusikcubeService {
         stdio: 'ignore',
         detached: true
       });
+      child.on('error', (err) => {
+        console.warn('[MusikcubeService] musikcubed daemon spawn notice:', err.message);
+        if (this.process === child) {
+          this.process = null;
+          this.isManaged = false;
+        }
+      });
 
       child.unref();
       this.process = child;

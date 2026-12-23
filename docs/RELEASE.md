@@ -2,6 +2,21 @@
 
 This document tracks official version releases, changelogs, binary checksums, and update schedules for Brave Music under Codemo Open Source Labs (Codemo OSL).
 
+### Release v1.0.37-r (Snap Sign-In `EACCES` Fix & Feature Parity)
+
+- **Release Tag**: `v1.0.37-r`
+- **Ubuntu Snap Sign-In & Main-Process Stability (`YTMDevtoolsAuthService.js`, `main.js`, `MusikcubeService.js`)**:
+  - Updated `YTMDevtoolsAuthService.detectBrowsers()` (`isExecutableBrowser`) to verify executable permissions (`X_OK`) and filter out cross-snap launchers inside strict Snap confinement (`process.env.SNAP`) where `spawn('/snap/bin/brave')` failed with `EACCES`.
+  - Added explicit `child.on('error')` listeners around external browser `spawn()` in `startCdpLogin()` and `musikcubed` daemon `spawn()` in `MusikcubeService.start()` so denied binary launches fall back cleanly instead of triggering unhandled main-process exceptions.
+  - Updated `openInteractiveAuthWindow` (`main.js`) so Google Sign-In and Spotify `"Continue with Google"` flows stay cleanly inside Brave Music's `persist:bravemusic` Sign-In window whenever no external CDP browser exists, avoiding navigation intercept loops and syncing Spotify session metadata reliably.
+- **Official Linux Packages & Checksums (SHA-256)**:
+  - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.37-r_amd64.deb`
+    - SHA-256: `b239aacb1aafa113374a88e71c6f84a9734ffb5539e905956b2fb69042877091`
+  - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.37-r_amd64.snap`
+    - SHA-256: `fbcf7ebc55fa301b8069077533b556d56f2661ee565dcab4707fe6f48f4e7fbd`
+
+---
+
 ### Release v1.0.36-r (Ubuntu Snap Install Hook & Strict Confinement Runtime Fix)
 
 - **Release Tag**: `v1.0.36-r`

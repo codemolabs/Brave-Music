@@ -180,6 +180,14 @@ function getAppIconPath() {
   return fs.existsSync(pngPath) ? pngPath : path.join(__dirname, 'src', 'assets', 'app-icon.svg');
 }
 
+function canUseExternalCdpBrowser() {
+  try {
+    return require('./backend/services/YTMDevtoolsAuthService').hasExternalCdpBrowser();
+  } catch (_) {
+    return false;
+  }
+}
+
 function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = null } = {}) {
   const normalizedService = (service || '').toLowerCase() === 'spotify' ? 'spotify' : 'youtube';
   const startUrl = url || (
@@ -190,6 +198,12 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
 
   if (interactiveAuthWindow && !interactiveAuthWindow.isDestroyed()) {
     try {
+      if (typeof onClosed === 'function') {
+        if (!Array.isArray(interactiveAuthWindow._onClosedCallbacks)) {
+          interactiveAuthWindow._onClosedCallbacks = [];
+        }
+        interactiveAuthWindow._onClosedCallbacks.push(onClosed);
+      }
       interactiveAuthWindow.show();
       interactiveAuthWindow.focus();
       interactiveAuthWindow.loadURL(startUrl);
@@ -214,6 +228,7 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     },
     icon: getAppIconPath()
   });
+  authWin._onClosedCallbacks = typeof onClosed === 'function' ? [onClosed] : [];
   authWin.webContents.setUserAgent(CHROME_USER_AGENT);
   interactiveAuthWindow = authWin;
 
@@ -221,9 +236,17 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     try {
       const current = authWin.webContents.getURL() || '';
       const s = session.fromPartition(SHARED_PARTITION);
+      const ytmDevtoolsAuthService = require('./backend/services/YTMDevtoolsAuthService');
       if (normalizedService === 'spotify' && current.startsWith('https://open.spotify.com')) {
         const cookies = await s.cookies.get({ url: 'https://open.spotify.com' });
         if (cookies.some((cookie) => cookie.name === 'sp_dc')) {
+          await ytmDevtoolsAuthService.syncFromBrowserMemory('spotify').catch(() => {});
+          ytmDevtoolsAuthService.saveUserAccount('spotify', {
+            name: 'Spotify Account',
+            email: 'Active Spotify Session',
+            authenticated: true,
+            source: 'secure-window'
+          });
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('auth-sync-completed', { service: 'spotify', count: cookies.length });
           }
@@ -233,7 +256,6 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
           return;
         }
       }
-      const ytmDevtoolsAuthService = require('./backend/services/YTMDevtoolsAuthService');
       const mem = await ytmDevtoolsAuthService.syncFromBrowserMemory(normalizedService);
       const isDone = normalizedService === 'spotify' ? mem.spotify : mem.ytm;
       const landedHome = normalizedService === 'spotify'
@@ -264,7 +286,17 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     const cur = (authWin.webContents.getURL() || '').toLowerCase();
     if (cur.includes('accounts.google.') && (cur.includes('/signin/rejected') || cur.includes('/v3/signin/rejected'))) {
       closeInteractiveAuthWindow();
-      launchPreferredGoogleAuth({ service: normalizedService });
+      if (canUseExternalCdpBrowser()) {
+        launchPreferredGoogleAuth({ service: normalizedService });
+      } else {
+        try {
+          require('./backend/services/YTMDevtoolsAuthService')._notify('status', {
+            service: normalizedService,
+            state: 'error',
+            message: 'Google rejected embedded sign-in for this session. Use Emergency Cookies (.json) below, or install the .deb release.'
+          });
+        } catch (_) {}
+      }
       return;
     }
     checkAuthCompletion();
@@ -274,17 +306,18 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
   authWin.webContents.on('will-navigate', (e, reqUrl) => {
     if (!reqUrl || typeof reqUrl !== 'string') return;
     const lower = reqUrl.toLowerCase();
-    if (!lower.includes('/logout') && isGoogleAuthRequestUrl(reqUrl)) {
+    // Hand off to external Chrome CDP only when an executable browser exists outside strict Snap confinement.
+    if (!lower.includes('/logout') && isGoogleAuthRequestUrl(reqUrl) && canUseExternalCdpBrowser()) {
       e.preventDefault();
       closeInteractiveAuthWindow();
       launchPreferredGoogleAuth({ service: normalizedService, url: reqUrl });
     }
   });
 
-  // Preserve window.opener for federated OAuth popups (Continue with Apple / Facebook / Captcha); hand Google off to Chrome CDP.
+  // Preserve window.opener for federated OAuth popups (Continue with Apple / Facebook / Captcha); hand Google off only when external CDP exists.
   authWin.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
     if (!popupUrl) return { action: 'deny' };
-    if (!popupUrl.toLowerCase().includes('/logout') && isGoogleAuthRequestUrl(popupUrl)) {
+    if (!popupUrl.toLowerCase().includes('/logout') && isGoogleAuthRequestUrl(popupUrl) && canUseExternalCdpBrowser()) {
       closeInteractiveAuthWindow();
       launchPreferredGoogleAuth({ service: normalizedService, url: popupUrl });
       return { action: 'deny' };
@@ -315,8 +348,11 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
     if (interactiveAuthWindow === authWin) {
       interactiveAuthWindow = null;
     }
-    if (typeof onClosed === 'function') {
-      try { onClosed(); } catch (_) {}
+    const callbacks = Array.isArray(authWin._onClosedCallbacks) ? authWin._onClosedCallbacks.splice(0) : [];
+    for (const cb of callbacks) {
+      if (typeof cb === 'function') {
+        try { cb(); } catch (_) {}
+      }
     }
   });
 
@@ -458,8 +494,7 @@ function launchPreferredGoogleAuth({ service = 'youtube', url = '' } = {}) {
   lastGoogleAuthLaunch = { key: dedupeKey, at: now };
 
   const ytmDevtoolsAuthService = require('./backend/services/YTMDevtoolsAuthService');
-  const browsers = ytmDevtoolsAuthService.detectBrowsers();
-  const hasRealBrowser = browsers.some((b) => !b.path.startsWith('/snap/')) || browsers.length > 0;
+  const hasRealBrowser = ytmDevtoolsAuthService.hasExternalCdpBrowser();
   if (hasRealBrowser) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('auth-browser-opened', { service: normalizedService });

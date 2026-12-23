@@ -143,6 +143,24 @@ class YTMDevtoolsAuthService {
     });
   }
 
+  isExecutableBrowser(bin) {
+    if (!bin || typeof bin !== 'string') return false;
+    // Cross-snap launchers are denied by AppArmor inside strict Snap confinement.
+    if (process.env.SNAP && (bin.startsWith('/snap/') || bin.startsWith('/var/lib/snapd/snap/'))) {
+      return false;
+    }
+    try {
+      fs.accessSync(bin, fs.constants.X_OK);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  hasExternalCdpBrowser() {
+    return this.detectBrowsers().length > 0;
+  }
+
   // Detect installed browsers in priority order (cross-platform Windows & Linux)
   detectBrowsers() {
     const list = [];
@@ -162,7 +180,7 @@ class YTMDevtoolsAuthService {
       '/usr/bin/google-chrome-beta'
     ];
     for (const bin of chromeCandidates) {
-      if (bin && fs.existsSync(bin)) {
+      if (this.isExecutableBrowser(bin)) {
         list.push({ id: 'chrome', name: 'Google Chrome', path: bin });
         break;
       }
@@ -180,7 +198,7 @@ class YTMDevtoolsAuthService {
       '/var/lib/snapd/snap/bin/brave'
     ];
     for (const bin of braveCandidates) {
-      if (bin && fs.existsSync(bin)) {
+      if (this.isExecutableBrowser(bin)) {
         list.push({ id: 'brave', name: 'Brave Browser', path: bin });
         break;
       }
@@ -196,7 +214,7 @@ class YTMDevtoolsAuthService {
       '/usr/bin/microsoft-edge-stable'
     ];
     for (const bin of edgeCandidates) {
-      if (bin && fs.existsSync(bin)) {
+      if (this.isExecutableBrowser(bin)) {
         list.push({ id: 'edge', name: 'Microsoft Edge', path: bin });
         break;
       }
@@ -212,7 +230,7 @@ class YTMDevtoolsAuthService {
       '/snap/bin/chromium'
     ];
     for (const bin of chromiumCandidates) {
-      if (bin && fs.existsSync(bin)) {
+      if (this.isExecutableBrowser(bin)) {
         list.push({ id: 'chromium', name: 'Chromium', path: bin });
         break;
       }
@@ -361,6 +379,7 @@ class YTMDevtoolsAuthService {
           : [];
         const initialUrl = seedCookies.length > 0 ? 'about:blank' : targetUrl;
 
+        let spawnError = null;
         const child = spawn(externalBrowser.path, [
           `--remote-debugging-port=${port}`,
           '--remote-allow-origins=*',
@@ -374,7 +393,17 @@ class YTMDevtoolsAuthService {
           stdio: 'ignore',
           windowsHide: false
         });
+        child.on('error', (err) => {
+          spawnError = err;
+          if (this.activeProcess === child) this.activeProcess = null;
+        });
         this.activeProcess = child;
+
+        // Allow synchronous/immediate exec errors (such as EACCES/ENOENT) to surface before notifying external popup state.
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        if (spawnError) {
+          throw spawnError;
+        }
 
         this._notify('status', {
           service: normalizedService,

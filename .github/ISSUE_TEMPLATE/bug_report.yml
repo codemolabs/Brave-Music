@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting an issue to Brave Music. Please check existing issues and [docs/INSTALL.md](../docs/INSTALL.md) before submitting.
+        Thank you for reporting an issue to Brave Music. Please check existing issues and [docs/INSTALL.md](../../docs/INSTALL.md) before submitting.
   - type: textarea
     id: description
     attributes:
@@ -49,7 +49,7 @@ body:
       placeholder: |
         - OS: Ubuntu 24.04 LTS (x86_64) / Debian 12
         - Sound Server / Audio: PipeWire / PulseAudio / ALSA
-        - Brave Music Version: v1.0.36-r
+        - Brave Music Version: v1.0.37-r
     validations:
       required: true
   - type: textarea

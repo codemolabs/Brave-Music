@@ -10,7 +10,7 @@ The current packaged target is Linux `amd64` (Debian `.deb` and Ubuntu Snap `.sn
 
 | Platform | Runtime Stack | Official Package | Status |
 | :--- | :--- | :--- | :--- |
-| **Linux x86_64 / amd64** | CastLabs Electron `45.5.0+wvcus` + Rust `brave-music-engine` | `.deb` / `.snap` / `@codemolabs/brave-music` | Current release (`v1.0.36-r`) |
+| **Linux x86_64 / amd64** | CastLabs Electron `45.5.0+wvcus` + Rust `brave-music-engine` | `.deb` / `.snap` / `@codemolabs/brave-music` | Current release (`v1.0.37-r`) |
 | **Windows x64** | Planned CastLabs Electron desktop target | Planned installer | Planned; not yet released |
 | **Android** | Planned Tauri v2 + Android System WebView target | Planned APK | Planned; not yet released |
 
@@ -24,8 +24,8 @@ The `.deb` package installs Brave Music with its CastLabs Chromium + Widevine ru
 
 ### Option A: Install Prebuilt `.deb` from GitHub Releases
 ```bash
-wget https://github.com/codemolabs/Brave-Music/releases/download/v1.0.36-r/brave-music_1.0.36-r_amd64.deb
-sudo apt install ./brave-music_1.0.36-r_amd64.deb
+wget https://github.com/codemolabs/Brave-Music/releases/download/v1.0.37-r/brave-music_1.0.37-r_amd64.deb
+sudo apt install ./brave-music_1.0.37-r_amd64.deb
 ```
 
 ### Option B: Build `.deb` Locally from Source
@@ -33,7 +33,7 @@ sudo apt install ./brave-music_1.0.36-r_amd64.deb
 npm install
 npm test
 npm run build:deb
-sudo apt install ./Install/Linux/brave-music_1.0.36-r_amd64.deb
+sudo apt install ./Install/Linux/brave-music_1.0.37-r_amd64.deb
 ```
 
 ### Launch Brave Music
@@ -57,8 +57,8 @@ sudo snap install brave-music
 ### Or Install Standalone `.snap` Package
 Download from GitHub Releases or build locally (`npm run build:snap`):
 ```bash
-wget https://github.com/codemolabs/Brave-Music/releases/download/v1.0.36-r/brave-music_1.0.36-r_amd64.snap
-sudo snap install --dangerous ./brave-music_1.0.36-r_amd64.snap
+wget https://github.com/codemolabs/Brave-Music/releases/download/v1.0.37-r/brave-music_1.0.37-r_amd64.snap
+sudo snap install --dangerous ./brave-music_1.0.37-r_amd64.snap
 ```
 
 ### Launch Brave Music (Snap)
@@ -72,10 +72,10 @@ snap run brave-music
 snapcraft login
 
 # Upload and release to the stable channel
-snapcraft upload --release=stable Install/Linux/brave-music_1.0.36-r_amd64.snap
+snapcraft upload --release=stable Install/Linux/brave-music_1.0.37-r_amd64.snap
 ```
 > [!NOTE]
-> If `/home/$USER` has permissive permissions causing Python `platformdirs` to reject the default Snapcraft cache directory, set a private cache path before uploading: `mkdir -p -m 700 /tmp/sc-cache && XDG_CACHE_HOME=/tmp/sc-cache snapcraft upload --release=stable Install/Linux/brave-music_1.0.36-r_amd64.snap`.
+> If `/home/$USER` has permissive permissions causing Python `platformdirs` to reject the default Snapcraft cache directory, set a private cache path before uploading: `mkdir -p -m 700 /tmp/sc-cache && XDG_CACHE_HOME=/tmp/sc-cache snapcraft upload --release=stable Install/Linux/brave-music_1.0.37-r_amd64.snap`.
 
 ---
 
@@ -139,7 +139,7 @@ When installed via `.deb`, Brave Music places files at:
 ## 6. Updating and Uninstalling
 
 ### Update
-- **Debian (`.deb`)**: `sudo apt install ./brave-music_1.0.36-r_amd64.deb`
+- **Debian (`.deb`)**: `sudo apt install ./brave-music_1.0.37-r_amd64.deb`
 - **Ubuntu Snap**: `sudo snap refresh brave-music`
 - **npm**: `npm update -g @codemolabs/brave-music`
 

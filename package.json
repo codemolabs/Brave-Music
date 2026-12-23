@@ -1,7 +1,7 @@
 {
   "name": "@codemolabs/brave-music",
   "productName": "brave-music",
-  "version": "1.0.36-r",
+  "version": "1.0.37-r",
   "description": "Brave Music desktop music player with native Spotify & YouTube Music streaming, compiled Rust core engine, and offline downloads",
   "main": "main.js",
   "scripts": {
