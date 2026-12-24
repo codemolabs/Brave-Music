@@ -1,0 +1,48 @@
+name: Sync Release Notes
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'CHANGELOG.md'
+      - 'scripts/generate-release-notes.js'
+      - 'scripts/sync-github-release.js'
+      - '.github/workflows/sync-release-notes.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to update (defaults to v<package.json version>)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Sync Changelog Bullets to Existing GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify release notes scripts & tests
+        run: |
+          node --check scripts/generate-release-notes.js
+          node --check scripts/sync-github-release.js
+          node --test test/release-notes.test.js
+
+      - name: Update matching GitHub Release body from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: node scripts/sync-github-release.js
