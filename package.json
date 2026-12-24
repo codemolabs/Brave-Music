@@ -38,6 +38,7 @@
     "preload.js",
     "bin/",
     "crates/",
+    "!crates/**/target/**",
     "backend/",
     "src/",
     "scripts/start.js",

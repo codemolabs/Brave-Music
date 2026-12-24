@@ -1,0 +1,11 @@
+target/
+crates/*/target/
+**/target/
+*.deb
+*.snap
+*.snap.*
+*.log
+.cache/
+Install/
+node_modules/
+test/
