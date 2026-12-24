@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node scripts/start.js",
-    "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && (cd backend/bin && sha256sum -c CHECKSUMS.sha256) && node --check main.js && node --check preload.js && node --check bin/brave-music.js && node --check src/js/app.js && node --check src/js/provider-download-float.js && node --check src/js/webview-shields.js && node --test test/*.test.js",
+    "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && (cd backend/bin && sha256sum -c CHECKSUMS.sha256) && node --check main.js && node --check preload.js && node --check bin/brave-music.js && node --check scripts/generate-release-notes.js && node --check src/js/app.js && node --check src/js/provider-download-float.js && node --check src/js/webview-shields.js && node --test test/*.test.js",
     "build:rust": "cargo build --release --manifest-path crates/brave-music-core/Cargo.toml --bin brave-music-engine",
     "build:snap": "bash Install/Linux/build-snap.sh",
     "build:deb": "bash Install/Linux/build-deb.sh",

@@ -448,28 +448,28 @@ b473bc8dd13d7f12fcf6de1a23f70e0a7c6c65f4f0d19ce6bd2ace23a49c4b59  brave-music_1.
 
 Official releases must follow this process:
 
-1. **Verify Clean Build**:
+1. **Update Changelogs & Verify Clean Build**:
+   Add the version's bullet points to `CHANGELOG.md` (`## [x.y.z-r] - YYYY-MM-DD`) and `docs/RELEASE.md`, then run:
    ```bash
    npm test
-   node test-widevine-ready.js
-   node test-castlabs-eme.js
+   npm audit --audit-level=high
    ```
 
-2. **Package Release Binary**:
+2. **Package Release Binaries**:
    ```bash
-   ./build-deb.sh
+   npm run build:all
    ```
 
 3. **Generate SHA-256 Checksums**:
    ```bash
-   sha256sum brave-music_*.deb > SHA256SUMS.txt
+   (cd Install/Linux && sha256sum brave-music_*_amd64.deb brave-music_*_amd64.snap) > SHA256SUMS.txt
    ```
 
 4. **Tag Git Release**:
    ```bash
-   git tag -a v1.0.0 -m "Release v1.0.0: Initial stable release"
-   git push origin v1.0.0
+   git tag -a vX.Y.Z-r -m "Release vX.Y.Z-r"
+   git push origin vX.Y.Z-r
    ```
 
 5. **Publish to GitHub Releases**:
-   Upload `brave-music_1.0.0_amd64.deb` along with `SHA256SUMS.txt` and changelog notes.
+   [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs `scripts/generate-release-notes.js` automatically on every `v*` tag push to populate the **Changelogs** bullet points, **Package Checksums (SHA-256)**, and attached `.deb`/`.snap`/`SHA256SUMS.txt` assets.
