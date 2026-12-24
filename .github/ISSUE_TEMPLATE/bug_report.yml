@@ -49,7 +49,7 @@ body:
       placeholder: |
         - OS: Ubuntu 24.04 LTS (x86_64) / Debian 12
         - Sound Server / Audio: PipeWire / PulseAudio / ALSA
-        - Brave Music Version: v1.0.38-r
+        - Brave Music Version: v1.0.39-r
     validations:
       required: true
   - type: textarea

@@ -1,9 +1,5 @@
-let dialog;
-try {
-  dialog = require('electron').dialog;
-} catch (e) {
-  dialog = null;
-}
+const getElectron = require('../config/electronBridge');
+const dialog = getElectron()?.dialog || null;
 const libraryService = require('../services/LibraryService');
 const streamServer = require('../services/StreamServer');
 

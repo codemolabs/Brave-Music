@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.39-r] - 2026-12-25
+
+### Security
+- **Removed Bundled `musikcubed` Network Exposure (`MusikcubeService.js`, `backend/index.js`)**: Removed `backend/engine/musikcube/` and disabled all spawning/stopping of `musikcubed` so ports `7905` and `7906` are never opened on the local network and external user daemons are never terminated on exit. Local playback uses loopback `StreamServer.js` (`127.0.0.1`) exclusively.
+- **Hardened Permissions & External Link Isolation (`PermissionPolicy.js`, `main.js`, `app.js`)**: Changed `camera`, `microphone`, `location`, and `notifications` defaults to `'ask'`, fixed `'ask'` evaluation so synchronous checks return `false` and runtime requests display a native confirmation dialog defaulting to Deny (never auto-allowing), restricted sensitive capabilities strictly to trusted provider origins, blocked unused capabilities (`display-capture`, `midi`, `idle-detection`, `window-management`), enforced `will-attach-webview` hardening, validated `open-external` URL schemes, and routed third-party links out of `persist:bravemusic` into the system browser.
+- **Sandbox & CDP Port Hardening (`bin/brave-music.js`, `YTMDevtoolsAuthService.js`)**: Dropped `--no-sandbox`, `--no-zygote`, `--disable-gpu-sandbox`, and `ELECTRON_DISABLE_SECURITY_WARNINGS` from the npm launcher (`bin/brave-music.js`), and removed `--remote-allow-origins=*` while explicitly binding external browser CDP sign-in to `--remote-debugging-address=127.0.0.1`.
+- **Strict Shields / Auth Host Matching (`BraveShieldsRules.js`, `AdBlockService.js`, `webview-shields.js`)**: Replaced loose substring matches (`/signin`, `/verify`, `/oauth`, `spotify.com`) with strict parsed hostname + host-scoped pathname verification so ad trackers cannot bypass shields or popup blocking.
+- **Encrypted Cookie/Token Storage & Zero-Vulnerability Dependencies (`SecretVault.js`, `OAuthPKCEService.js`, `MprisService.js`, `DBusWire.js`, `package.json`)**: Replaced `/etc/machine-id` key derivation with `safeStorage` + random `0600` `.vault.key` AES-256-GCM encryption for `auth_vault.enc`, `ytmusic_session.json`, and `spotify_session.json` (with transparent migration), replaced vulnerable `mpris-service`/`dbus-next` transitive chains with a pure-Node D-Bus wire protocol controller, upgraded `ws` to `^8.23.4` (`0` npm audit vulnerabilities), verified bundled binaries via `backend/bin/CHECKSUMS.sha256` and Mozilla Firefox Snap downloads via APT `SHA256`, added `.github/workflows/ci.yml` PR checks + `npm test` gating in `npm-publish.yml`, and removed leftover `tauri-preview/` and `test-*.js` scratch scripts.
+
+---
+
 ## [1.0.38-r] - 2026-12-23
 
 ### Fixed

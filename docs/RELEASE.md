@@ -2,6 +2,20 @@
 
 This document tracks official version releases, changelogs, binary checksums, and update schedules for Brave Music under Codemo Open Source Labs (Codemo OSL).
 
+### Release v1.0.39-r (Security Hardening, Zero-Vulnerability Dependencies & CI Gates)
+
+- **Release Tag**: `v1.0.39-r`
+- **Network & Process Exposure Fix (`MusikcubeService.js`, `backend/index.js`)**: Removed bundled `backend/engine/musikcube/` (`musikcubed`) and disabled daemon spawn/stop lifecycle calls so unauthenticated `0.0.0.0:7905`/`7906` ports are never opened and external daemons are never terminated. Local playback relies strictly on loopback `StreamServer.js` (`127.0.0.1`).
+- **Sandbox, Site Permissions & CDP Hardening (`PermissionPolicy.js`, `main.js`, `bin/brave-music.js`, `YTMDevtoolsAuthService.js`, `BraveShieldsRules.js`)**: Defaulted `camera`, `microphone`, `location`, and `notifications` to `'ask'` with explicit confirmation dialogs and strict origin trust (never treating `'ask'` as allow or granting untrusted sites), blocked unused hardware/display permissions, enforced `will-attach-webview`, validated `open-external` schemes, routed third-party links out of `persist:bravemusic`, replaced substring auth bypasses with hostname-scoped rules, removed `--no-sandbox` from `bin/brave-music.js`, and removed `--remote-allow-origins=*` from external browser CDP launches (`127.0.0.1` loopback bound).
+- **Encrypted Session Storage, Zero-Dep MPRIS2 & Supply Chain (`SecretVault.js`, `OAuthPKCEService.js`, `MprisService.js`, `DBusWire.js`, `build-snap.sh`, `ci.yml`)**: Encrypted persisted cookie/token files via `safeStorage` + random `0600` `.vault.key` AES-256-GCM fallback, replaced `mpris-service`/`dbus-next` transitive vulnerabilities with a pure-Node D-Bus wire client (`0` npm audit advisories), verified bundled binaries via `backend/bin/CHECKSUMS.sha256` and Mozilla Firefox APT `SHA256` digests, removed `tauri-preview/` and root scratch scripts, and added `.github/workflows/ci.yml` PR checks + `npm test` gating on `npm-publish.yml`.
+- **Official Linux Packages & Checksums (SHA-256)**:
+  - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.39-r_amd64.deb`
+    - SHA-256: `1e839d60792e0667dda8e9f8d8257fbfd3c587e5156904e18204c156d711c24a`
+  - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.39-r_amd64.snap`
+    - SHA-256: `e9fd17317495979c4146eddd8f82fdc9444e0ad0d3499da24aa8cc8563e7d3e5`
+
+---
+
 ### Release v1.0.38-r (Snap Standalone Non-Electron Auth Browser)
 
 - **Release Tag**: `v1.0.38-r`

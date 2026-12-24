@@ -1,4 +1,4 @@
-const { app, components, BrowserWindow, ipcMain, shell, session, Menu, screen } = require('electron');
+const { app, components, BrowserWindow, dialog, ipcMain, shell, session, Menu, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 if (app) {
@@ -8,6 +8,8 @@ if (app) {
 }
 const backend = require('./backend');
 const appConfig = require('./backend/config/appConfig');
+const braveShieldsRules = require('./backend/services/BraveShieldsRules');
+const permissionPolicy = require('./backend/services/PermissionPolicy');
 
 const SHARED_PARTITION = 'persist:bravemusic';
 const CHROME_FULL_VERSION = process.versions.chrome || '156.0.8078.109';
@@ -23,10 +25,10 @@ const DEFAULT_BROWSER_SETTINGS = {
   autoplay: true,
   inlineMedia: true,
   fullscreenEnabled: true,
-  microphone: 'allow',
+  microphone: 'ask',
   camera: 'ask',
   location: 'ask',
-  notifications: 'allow',
+  notifications: 'ask',
   clipboard: true,
   popups: true,
   cookiesPolicy: 'all',
@@ -114,58 +116,11 @@ if (app) {
 }
 
 function isGoogleAuthRequestUrl(targetUrl) {
-  if (!targetUrl || typeof targetUrl !== 'string') return false;
-  try {
-    const host = new URL(targetUrl).hostname.toLowerCase();
-    return (
-      host === 'accounts.google.com' ||
-      host.startsWith('accounts.google.') ||
-      host === 'accounts.youtube.com' ||
-      host.startsWith('myaccount.google.') ||
-      host === 'consent.google.com'
-    );
-  } catch (_) {
-    return false;
-  }
+  return braveShieldsRules.isGoogleAuthUrl(targetUrl);
 }
 
 function isAuthUrl(targetUrl) {
-  if (!targetUrl || typeof targetUrl !== 'string') return false;
-  const lower = targetUrl.toLowerCase();
-  return lower.includes('accounts.google.') ||
-         lower.includes('accounts.youtube.') ||
-         lower.includes('myaccount.google.') ||
-         lower.includes('apis.google.') ||
-         lower.includes('oauth2.googleapis.') ||
-         lower.includes('identitytoolkit.googleapis.') ||
-         lower.includes('securetoken.googleapis.') ||
-         lower.includes('play.google.com') ||
-         lower.includes('clients6.google.com') ||
-         lower.includes('gstatic.com') ||
-         lower.includes('google.com/recaptcha') ||
-         lower.includes('recaptcha.net') ||
-         lower.includes('hcaptcha.com') ||
-         lower.includes('arkoselabs.com') ||
-         lower.includes('funcaptcha.com') ||
-         lower.includes('geetest.com') ||
-         lower.includes('challenges.cloudflare.') ||
-         (lower.includes('cloudflare.com') && (lower.includes('turnstile') || lower.includes('cdn-cgi'))) ||
-         lower.includes('consent.google.com') ||
-         lower.includes('/servicelogin') ||
-         lower.includes('/signin') ||
-         lower.includes('/v3/signin') ||
-         lower.includes('/identifier') ||
-         lower.includes('/challenge') ||
-         lower.includes('/captcha') ||
-         lower.includes('/verify') ||
-         lower.includes('/turnstile') ||
-         lower.includes('/oauth') ||
-         lower.includes('/auth/') ||
-         lower.includes('appleid.apple.com') ||
-         (lower.includes('facebook.com') && lower.includes('login')) ||
-         lower.includes('accounts.spotify.') ||
-         lower.includes('challenge.spotify.') ||
-         (lower.includes('spotify.com') && (lower.includes('/login') || lower.includes('/signup') || lower.includes('/authorize')));
+  return braveShieldsRules.isAuthUrl(targetUrl);
 }
 
 let interactiveAuthWindow = null;
@@ -331,7 +286,7 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
       launchPreferredGoogleAuth({ service: normalizedService, url: popupUrl });
       return { action: 'deny' };
     }
-    if (isAuthUrl(popupUrl) || popupUrl.includes('youtube.com') || popupUrl.includes('spotify.com') || popupUrl.includes('google.')) {
+    if (permissionPolicy.isTrustedBrowserOrigin(popupUrl)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -344,12 +299,16 @@ function openInteractiveAuthWindow({ service = 'youtube', url = '', onClosed = n
             partition: SHARED_PARTITION,
             nodeIntegration: false,
             contextIsolation: true,
-            sandbox: true
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false
           }
         }
       };
     }
-    shell.openExternal(popupUrl);
+    if (permissionPolicy.isSafeExternalUrl(popupUrl)) {
+      shell.openExternal(popupUrl);
+    }
     return { action: 'deny' };
   });
 
@@ -486,8 +445,37 @@ function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (permissionPolicy.isSafeExternalUrl(url, { allowMailto: true })) {
+      shell.openExternal(url);
+    }
     return { action: 'deny' };
+  });
+
+  const expectedProviderPreload = path.resolve(__dirname, 'src', 'js', 'provider-webview-preload.js');
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preloadURL;
+    if (webPreferences.preload) {
+      let resolvedPreload = '';
+      try {
+        resolvedPreload = webPreferences.preload.startsWith('file://')
+          ? path.resolve(new URL(webPreferences.preload).pathname)
+          : path.resolve(webPreferences.preload);
+      } catch (_) {}
+      if (resolvedPreload !== expectedProviderPreload) {
+        delete webPreferences.preload;
+      }
+    }
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+    webPreferences.partition = SHARED_PARTITION;
+
+    const initialSrc = String(params?.src || '');
+    if (initialSrc && initialSrc !== 'about:blank' && !permissionPolicy.isTrustedStreamingOrigin(initialSrc)) {
+      event.preventDefault();
+    }
   });
 }
 
@@ -526,6 +514,21 @@ app.on('web-contents-created', (_event, contents) => {
   if (cType === 'webview' || cType === 'window') {
     try { contents.setUserAgent(CHROME_USER_AGENT); } catch (_) {}
   }
+  if (cType === 'window') {
+    const enforcePopupScope = (e, targetUrl) => {
+      if (contents.isDestroyed()) return;
+      if (mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents) return;
+      if (!targetUrl || targetUrl === 'about:blank') return;
+      if (!permissionPolicy.isTrustedBrowserOrigin(targetUrl)) {
+        e.preventDefault();
+        if (permissionPolicy.isSafeExternalUrl(targetUrl)) {
+          shell.openExternal(targetUrl);
+        }
+      }
+    };
+    contents.on('will-navigate', enforcePopupScope);
+    contents.on('will-redirect', enforcePopupScope);
+  }
   if (cType === 'webview') {
     contents.setUserAgent(CHROME_USER_AGENT);
     contents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL) => {
@@ -557,29 +560,15 @@ app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
       try {
         if (!url || typeof url !== 'string') return { action: 'deny' };
-        const lower = url.toLowerCase();
+        const action = permissionPolicy.classifyWindowOpenUrl(url, browserSettings);
 
-        // 1. Suppress Spotify desktop protocol & fallback support popups
-        if (
-          lower.startsWith('spotify:') ||
-          lower.includes('support.spotify.com') ||
-          lower.includes('fallback=getapp') ||
-          lower.includes('app_open_trigger') ||
-          lower.includes('spotify.com/redirect') ||
-          lower.includes('spotify.com/download') ||
-          lower.includes('spclient.wg.spotify.com')
-        ) {
+        if (action === 'deny') {
           return { action: 'deny' };
         }
 
-        if (!browserSettings.popups && !isAuthUrl(url)) {
-          return { action: 'deny' };
-        }
-
-        // 2. Pop out Google Sign-In requests cleanly to external Chrome/Brave, and keep Captcha/other OAuth popups in Electron.
-        if (!lower.includes('/logout') && isGoogleAuthRequestUrl(url)) {
+        if (action === 'google-handoff') {
           const current = contents.getURL() || '';
-          const isFromSpotify = current.includes('spotify.com') || lower.includes('spotify.com');
+          const isFromSpotify = current.includes('spotify.com') || url.includes('spotify.com');
           launchPreferredGoogleAuth({
             service: isFromSpotify ? 'spotify' : 'youtube',
             url
@@ -587,7 +576,7 @@ app.on('web-contents-created', (_event, contents) => {
           return { action: 'deny' };
         }
 
-        if (isAuthUrl(url)) {
+        if (action === 'auth-popup') {
           return {
             action: 'allow',
             overrideBrowserWindowOptions: {
@@ -600,42 +589,23 @@ app.on('web-contents-created', (_event, contents) => {
                 partition: SHARED_PARTITION,
                 nodeIntegration: false,
                 contextIsolation: true,
-                sandbox: true
+                sandbox: true,
+                webSecurity: true,
+                allowRunningInsecureContent: false
               }
             }
           };
         }
 
-        const parsed = new URL(url);
-
-        // 3. Keep internal provider music/player navigation inside the active tab
-        if (
-          (parsed.hostname === 'open.spotify.com' || parsed.hostname === 'music.youtube.com' || parsed.hostname === 'accounts.spotify.com') &&
-          !url.includes('fallback=getapp') &&
-          !url.includes('app_open_trigger')
-        ) {
+        if (action === 'in-tab') {
           contents.loadURL(url);
           return { action: 'deny' };
         }
 
-        // 4. Open external / secondary new-tab web links cleanly in a dedicated popup window
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          return {
-            action: 'allow',
-            overrideBrowserWindowOptions: {
-              width: 1020,
-              height: 720,
-              autoHideMenuBar: true,
-              backgroundColor: '#111317',
-              icon: getAppIconPath(),
-              webPreferences: {
-                partition: SHARED_PARTITION,
-                nodeIntegration: false,
-                contextIsolation: true,
-                sandbox: true
-              }
-            }
-          };
+        // Open non-auth external links safely in the user's system browser rather than inside the signed-in session.
+        if (action === 'external-browser' && permissionPolicy.isSafeExternalUrl(url)) {
+          shell.openExternal(url);
+          return { action: 'deny' };
         }
       } catch (e) {
         console.warn('[Main] Window open handler caught:', e.message);
@@ -832,6 +802,7 @@ ipcMain.handle('show-window-menu', (_event, coords = {}) => {
 ipcMain.handle('get-browser-settings', () => ({ ...browserSettings }));
 
 ipcMain.handle('update-browser-settings', (_event, next) => {
+  sessionPermissionDecisions.clear();
   return saveBrowserSettings(next);
 });
 
@@ -852,11 +823,11 @@ ipcMain.handle('get-browser-driver-status', () => ({
 }));
 
 ipcMain.handle('open-external', (_event, url) => {
-  if (url && typeof url === 'string') {
-    shell.openExternal(url);
+  if (permissionPolicy.isSafeExternalUrl(url, { allowMailto: true })) {
+    shell.openExternal(url.trim());
     return { success: true };
   }
-  return { success: false };
+  return { success: false, error: 'Unsupported or unsafe external URL.' };
 });
 
 ipcMain.handle('get-platform-info', () => ({
@@ -879,30 +850,55 @@ ipcMain.handle('set-taskbar-progress', (_event, progress) => {
   return { success: false };
 });
 
-// Evaluate site permission against user settings while preserving auth/DRM/CAPTCHA compatibility
-function resolveSitePermission(permission) {
-  const p = String(permission || '');
-  if (p === 'mediaKeySystem') return browserSettings.encryptedMedia !== false;
-  if (p === 'fullscreen') return browserSettings.fullscreenEnabled !== false;
-  if (p === 'clipboard-read' || p === 'clipboard-sanitized-write') return browserSettings.clipboard !== false;
-  if (p === 'notifications') return browserSettings.notifications !== 'block';
-  if (p === 'geolocation') return browserSettings.location === 'allow';
-  if (p === 'media') return browserSettings.microphone !== 'block' || browserSettings.camera !== 'block';
-  if (p === 'audioCapture' || p === 'microphone') return browserSettings.microphone !== 'block';
-  if (p === 'videoCapture' || p === 'camera') return browserSettings.camera !== 'block';
-  // Allow capability queries needed by Spotify Web Player, YTM Video, Cloudflare Turnstile & reCAPTCHA
-  const browserDefaults = new Set([
-    'pointerLock',
-    'speaker-selection',
-    'storage-access',
-    'top-level-storage-access',
-    'window-management',
-    'idle-detection',
-    'display-capture',
-    'midi',
-    'midiSysex'
-  ]);
-  return browserDefaults.has(p);
+const sessionPermissionDecisions = new Map();
+const pendingPermissionPrompts = new Map();
+
+function getRequestOriginForWebContents(webContents, details = {}) {
+  if (details && typeof details.requestingUrl === 'string' && details.requestingUrl) {
+    return details.requestingUrl;
+  }
+  try {
+    if (webContents && !webContents.isDestroyed() && typeof webContents.getURL === 'function') {
+      return webContents.getURL() || '';
+    }
+  } catch (_) {}
+  return '';
+}
+
+async function promptForSitePermission(host, promptKey, label) {
+  const decisionKey = `${host}|${promptKey}`;
+  if (sessionPermissionDecisions.has(decisionKey)) {
+    return sessionPermissionDecisions.get(decisionKey);
+  }
+  if (pendingPermissionPrompts.has(decisionKey)) {
+    return pendingPermissionPrompts.get(decisionKey);
+  }
+
+  const promptPromise = (async () => {
+    try {
+      const parentWin = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : undefined;
+      const result = await dialog.showMessageBox(parentWin, {
+        type: 'question',
+        title: 'Site Permission Request',
+        message: `Allow ${host} to access ${label || promptKey}?`,
+        detail: 'Brave Music only prompts for trusted streaming sites. Choosing Deny keeps access disabled.',
+        buttons: ['Deny', 'Allow'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true
+      });
+      const allowed = result.response === 1;
+      sessionPermissionDecisions.set(decisionKey, allowed);
+      return allowed;
+    } catch (_) {
+      return false;
+    } finally {
+      pendingPermissionPrompts.delete(decisionKey);
+    }
+  })();
+
+  pendingPermissionPrompts.set(decisionKey, promptPromise);
+  return promptPromise;
 }
 
 // App lifecycle
@@ -941,11 +937,32 @@ app.whenReady().then(async () => {
       s.setPreloads([shieldsPreloadPath]);
     }
 
-    s.setPermissionRequestHandler((_webContents, permission, callback) => {
-      callback(resolveSitePermission(permission));
+    s.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const origin = getRequestOriginForWebContents(webContents, details);
+      const evaluation = permissionPolicy.evaluatePermissionRequest(permission, origin, browserSettings, details);
+      if (evaluation.decision === 'allow') {
+        callback(true);
+        return;
+      }
+      if (evaluation.decision === 'ask') {
+        promptForSitePermission(evaluation.host, evaluation.promptKey, evaluation.label)
+          .then((allowed) => callback(Boolean(allowed)))
+          .catch(() => callback(false));
+        return;
+      }
+      callback(false);
     });
     if (typeof s.setPermissionCheckHandler === 'function') {
-      s.setPermissionCheckHandler((_webContents, permission) => resolveSitePermission(permission));
+      s.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+        const origin = requestingOrigin || getRequestOriginForWebContents(webContents);
+        return permissionPolicy.checkPermission(permission, origin, browserSettings);
+      });
+    }
+    if (session.defaultSession && session.defaultSession !== s) {
+      session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+      if (typeof session.defaultSession.setPermissionCheckHandler === 'function') {
+        session.defaultSession.setPermissionCheckHandler(() => false);
+      }
     }
   } catch (e) {
     console.warn('[Main] Session config warning for', SHARED_PARTITION, e.message);

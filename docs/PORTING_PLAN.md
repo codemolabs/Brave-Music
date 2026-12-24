@@ -6,7 +6,7 @@
 
 **Plan owner:** Brave Music maintainers.
 
-**Current baseline:** Source version 1.0.38-r (Linux `.deb` & `.snap` on CastLabs Electron `45.5.0+wvcus` + `crates/brave-music-core`). Windows and Android builds remain future work.
+**Current baseline:** Source version 1.0.39-r (Linux `.deb` & `.snap` on CastLabs Electron `45.5.0+wvcus` + `crates/brave-music-core`). Windows and Android builds remain future work.
 
 ## 1. Executive decision
 
@@ -60,7 +60,7 @@ The repository has a coherent separation between UI, Electron main/preload, back
 | Native audio | Musikcube is checked in as Linux binaries and `.so` files; its service sets `LD_LIBRARY_PATH`, uses Linux paths, and launches a daemon. | Keep it only on supported desktop targets until native builds and runtime behavior are proven. Android requires a mobile audio lifecycle design. |
 | Downloads and storage | `DownloadService` spawns external binaries; `appConfig.js` uses Linux home paths and resolves tools from Linux paths. | Add per-platform binary resolution and packaging, Android scoped-storage handling, process cancellation, and a data migration. |
 | OS integration | MPRIS is implemented through D-Bus; file pickers, taskbar progress, and folders are routed through Electron. | Define Linux, Windows, and Android implementations behind common interfaces. |
-| Security posture | The local desktop UI and provider webviews use context isolation and sandboxing; download commands validate provider URLs. | Keep the local UI bridge narrow, validate all provider IPC, and do not ship `--no-sandbox` or browser extensions. |
+| Security posture | Local UI and provider webviews enforce `contextIsolation`, `sandbox: true`, `will-attach-webview`, origin-scoped `PermissionPolicy`, and hostname-scoped Shields rules; `--no-sandbox` is absent from `.deb` and `npm`. | Preserve narrow IPC contracts and `PermissionPolicy` across desktop/mobile shells; Snap confinement relies on `core24` AppArmor/seccomp. |
 | Architecture claims | The npm desktop metadata allows Linux/Windows x64 and ARM64, while the Linux package is amd64 and includes Linux-native engine files. | Establish and test each exact OS/CPU package combination before marking it supported; Android has a separate ABI matrix. |
 
 ## 4. Target architecture
@@ -386,3 +386,8 @@ Work through these ordered gates; the parenthesized status reflects this migrati
 - [Android Media3 background playback](https://developer.android.com/media/media3/session/background-playback)
 - [Electron process sandboxing](https://www.electronjs.org/docs/latest/tutorial/sandbox/)
 - [Electron security recommendations](https://www.electronjs.org/docs/latest/tutorial/security/)
+
+### 2026-12-25 — v1.0.39-r Security Hardening & Repository Cleanup
+
+- Removed bundled `backend/engine/musikcube/`, disabled `musikcubed` launch/termination in `MusikcubeService.js` and `backend/index.js` (eliminating unauthenticated `0.0.0.0:7905`/`7906` exposure), removed the `tauri-preview/` directory and root `test-*.js` probe scripts, and retained `crates/brave-music-core` + loopback `StreamServer.js` (`127.0.0.1`).
+- Replaced `mpris-service`/`dbus-next` transitive npm advisories with zero-dependency pure-Node `DBusWire` + `MprisService`, updated `ws` to `^8.23.4` (`0` npm audit vulnerabilities), encrypted token/cookie persistence via `SecretVault`, hardened `PermissionPolicy`, `BraveShieldsRules`, `webview-shields.js`, `bin/brave-music.js` (dropped `--no-sandbox`), `YTMDevtoolsAuthService.js` (dropped `--remote-allow-origins=*`), binary integrity (`backend/bin/CHECKSUMS.sha256` and Mozilla `SHA256` verification in `Install/Linux/build-snap.sh`), and added `.github/workflows/ci.yml` PR checks.

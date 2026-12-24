@@ -20,6 +20,7 @@ if [[ ! -x "$ROOT_DIR/node_modules/electron/dist/electron" ]]; then
 fi
 
 echo "=== Building Brave Music Rust Core Engine + Debian Package v${VERSION} ==="
+(cd "$ROOT_DIR/backend/bin" && sha256sum -c CHECKSUMS.sha256)
 cargo test --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml"
 cargo build --release --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml" --bin brave-music-engine
 cp "$ROOT_DIR/crates/brave-music-core/target/release/brave-music-engine" "$ROOT_DIR/backend/bin/brave-music-engine"

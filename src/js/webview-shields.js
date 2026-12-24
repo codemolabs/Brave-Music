@@ -7,42 +7,58 @@
  * Provides 0ms instant skipping, zero sound leaks, and cosmetic filtering.
  */
 
+function hostMatchesRoot(host, root) {
+  return host === root || host.endsWith(`.${root}`);
+}
+
 function isShieldBypassUrl(hostname, href) {
   const h = (hostname || '').toLowerCase();
-  const u = (href || '').toLowerCase();
-  return (
-    h.includes('accounts.google.') ||
-    h.includes('accounts.youtube.') ||
-    h.includes('myaccount.google.') ||
-    h.includes('apis.google.') ||
-    h.includes('oauth2.googleapis.') ||
-    h.includes('identitytoolkit.') ||
-    h.includes('securetoken.') ||
-    h.includes('appleid.apple.') ||
-    h.includes('login.live.') ||
-    h.includes('accounts.spotify.') ||
-    h.includes('challenge.spotify.') ||
-    h.includes('challenges.cloudflare.') ||
-    (h.includes('cloudflare.com') && (u.includes('turnstile') || u.includes('cdn-cgi'))) ||
-    h.includes('recaptcha') ||
-    h.includes('hcaptcha.') ||
-    h.includes('arkoselabs.') ||
-    h.includes('funcaptcha.') ||
-    h.includes('geetest.') ||
-    h.includes('gstatic.com') ||
-    u.includes('/signin') ||
-    u.includes('/servicelogin') ||
-    u.includes('/v3/signin') ||
-    u.includes('/identifier') ||
-    u.includes('/challenge') ||
-    u.includes('/captcha') ||
-    u.includes('/verify') ||
-    u.includes('/turnstile') ||
-    u.includes('/cdn-cgi/challenge') ||
-    u.includes('/oauth') ||
-    u.includes('/authorize') ||
-    (h.includes('spotify.com') && (u.includes('/login') || u.includes('/signup')))
-  );
+  let parsed = null;
+  try {
+    parsed = new URL(href);
+  } catch (_) {
+    return false;
+  }
+  const pathname = (parsed.pathname || '').toLowerCase();
+
+  if (
+    /^accounts\.google\.[a-z.]{2,6}$/.test(h) ||
+    h === 'accounts.youtube.com' ||
+    /^myaccount\.google\.[a-z.]{2,6}$/.test(h) ||
+    h === 'consent.google.com' ||
+    h === 'gds.google.com' ||
+    h === 'apis.google.com' ||
+    h === 'oauth2.googleapis.com' ||
+    h === 'identitytoolkit.googleapis.com' ||
+    h === 'securetoken.googleapis.com' ||
+    h === 'challenges.cloudflare.com' ||
+    h === 'appleid.apple.com' ||
+    h === 'login.live.com' ||
+    h === 'accounts.spotify.com' ||
+    h === 'challenge.spotify.com' ||
+    hostMatchesRoot(h, 'gstatic.com') ||
+    hostMatchesRoot(h, 'recaptcha.net') ||
+    hostMatchesRoot(h, 'hcaptcha.com') ||
+    hostMatchesRoot(h, 'arkoselabs.com') ||
+    hostMatchesRoot(h, 'funcaptcha.com') ||
+    hostMatchesRoot(h, 'geetest.com')
+  ) {
+    return true;
+  }
+
+  if (/^(?:www\.)?google\.[a-z.]{2,6}$/.test(h) && pathname.startsWith('/recaptcha')) return true;
+  if (hostMatchesRoot(h, 'cloudflare.com') && (pathname.startsWith('/cdn-cgi/challenge') || pathname.includes('/turnstile'))) return true;
+  if ((h === 'facebook.com' || h === 'www.facebook.com' || h === 'm.facebook.com') &&
+      (pathname.startsWith('/login') || /^\/(?:v[\d.]+\/)?dialog\/oauth/.test(pathname))) return true;
+  if ((h === 'open.spotify.com' || h === 'www.spotify.com' || h === 'spotify.com') &&
+      (pathname.startsWith('/login') || pathname.startsWith('/signup') || pathname.startsWith('/authorize') || pathname.startsWith('/oauth'))) {
+    return true;
+  }
+  if ((h === 'music.youtube.com' || h === 'www.youtube.com' || h === 'youtube.com') &&
+      (pathname.startsWith('/signin') || pathname.startsWith('/servicelogin'))) {
+    return true;
+  }
+  return false;
 }
 
 function runShields() {
@@ -58,8 +74,9 @@ function runShields() {
   }
 
   // 2. Only run on streaming media players (music.youtube.com, youtube.com, open.spotify.com)
-  const isYouTube = hostname.endsWith('youtube.com') && !hostname.startsWith('accounts.');
-  const isSpotify = hostname.endsWith('spotify.com') && !href.includes('/login') && !href.includes('/signup') && !href.includes('/authorize');
+  const isYouTube = (hostname === 'youtube.com' || hostname.endsWith('.youtube.com')) && !hostname.startsWith('accounts.');
+  const isSpotify = (hostname === 'spotify.com' || hostname.endsWith('.spotify.com')) &&
+    !isShieldBypassUrl(hostname, window.location.href);
 
   if (!isYouTube && !isSpotify) {
     return;

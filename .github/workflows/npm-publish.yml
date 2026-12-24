@@ -37,7 +37,14 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Dependencies
-        run: npm ci || npm install --legacy-peer-deps
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --ignore-scripts
+
+      - name: Run Tests & Security Checks
+        run: |
+          npm test
+          npm audit --audit-level=high
 
       - name: Publish to GitHub Packages
         run: |

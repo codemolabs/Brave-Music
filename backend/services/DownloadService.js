@@ -6,6 +6,8 @@ const http = require('http');
 const https = require('https');
 const config = require('../config/appConfig');
 const libraryService = require('./LibraryService');
+const { SecretVault } = require('./SecretVault');
+const getElectron = require('../config/electronBridge');
 
 const SPOTIFY_FETCH_PLAYLIST_HASH = 'b39f62e9b566aa849b1780927de1450f47e02c54abf1e66e513f96e849591e41';
 const SPOTIFY_FALLBACK_EMBED_PLAYLIST_ID = '37i9dQZF1DXcBWIGoYBM5M';
@@ -91,7 +93,7 @@ class DownloadService {
     for (let attempt = 0; attempt <= retries; attempt++) {
       // Prefer Chromium's network stack when running inside Electron main process
       try {
-        const electron = require('electron');
+        const electron = getElectron();
         if (electron?.net?.fetch) {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -182,7 +184,7 @@ class DownloadService {
   // Read live Spotify sp_dc cookie from Electron session memory first, then saved session file
   async getSpotifySpDcCookie() {
     try {
-      const electron = require('electron');
+      const electron = getElectron();
       if (electron?.session?.fromPartition) {
         const ses = electron.session.fromPartition('persist:bravemusic');
         if (ses?.cookies) {
@@ -195,14 +197,18 @@ class DownloadService {
     } catch { }
 
     try {
-      const electron = require('electron');
+      const electron = getElectron();
       const candidates = [
         electron?.app ? path.join(electron.app.getPath('userData'), 'spotify_session.json') : null,
         path.join(config.paths.dataDir, 'spotify_session.json')
       ].filter(Boolean);
       for (const sessionFile of candidates) {
         if (fs.existsSync(sessionFile)) {
-          const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+          const vault = new SecretVault({
+            userDataPath: path.dirname(sessionFile),
+            safeStorage: electron?.safeStorage || null
+          });
+          const parsed = vault.readJson(sessionFile, null);
           if (Array.isArray(parsed)) {
             const found = parsed.find(c => c && c.name === 'sp_dc' && c.value);
             if (found) return found.value;

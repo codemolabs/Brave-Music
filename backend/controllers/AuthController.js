@@ -1,13 +1,10 @@
 const oauthPKCEService = require('../services/OAuthPKCEService');
 const ytmDevtoolsAuthService = require('../services/YTMDevtoolsAuthService');
 const authSyncService = require('../services/AuthSyncService');
-let shell = null;
-let session = null;
-try {
-  const electron = require('electron');
-  shell = electron.shell;
-  session = electron.session;
-} catch (e) {}
+const getElectron = require('../config/electronBridge');
+const electron = getElectron();
+const shell = electron?.shell || null;
+const session = electron?.session || null;
 
 class AuthController {
   getAvailableBrowsers() {

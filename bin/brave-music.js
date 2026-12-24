@@ -37,12 +37,14 @@ if (!electronBin) {
 }
 
 const childEnv = {
-  ...process.env,
-  ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+  ...process.env
 };
 delete childEnv.ELECTRON_RUN_AS_NODE;
+delete childEnv.CHROME_DESKTOP;
+delete childEnv.GIO_LAUNCHED_DESKTOP_FILE;
+delete childEnv.GIO_LAUNCHED_DESKTOP_FILE_PID;
 
-const args = [appRoot, '--no-sandbox', '--no-zygote', '--disable-gpu-sandbox', '--class=brave-music', '--name=brave-music', ...process.argv.slice(2)];
+const args = [appRoot, '--class=brave-music', '--name=brave-music', ...process.argv.slice(2)];
 const child = spawn(electronBin, args, {
   stdio: 'inherit',
   env: childEnv

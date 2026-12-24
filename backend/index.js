@@ -1,12 +1,7 @@
-let ipcMain, session;
-try {
-  const electron = require('electron');
-  ipcMain = electron.ipcMain;
-  session = electron.session;
-} catch (e) {
-  ipcMain = { handle: () => {} };
-  session = { defaultSession: null, fromPartition: () => null };
-}
+const getElectron = require('./config/electronBridge');
+const electron = getElectron();
+const ipcMain = electron?.ipcMain || { handle: () => {} };
+const session = electron?.session || { defaultSession: null, fromPartition: () => null };
 const streamServer = require('./services/StreamServer');
 const musikcubeService = require('./services/MusikcubeService');
 const mprisService = require('./services/MprisService');
@@ -28,17 +23,11 @@ class Backend {
     if (this.isInitialized) return;
     this.mainWindow = mainWindow;
 
-    // 1. Launch local stream server & musikcube audio engine daemon
+    // 1. Launch local localhost-only stream server
     try {
       await streamServer.start();
     } catch (e) {
       console.warn('[Backend] StreamServer launch warning:', e.message);
-    }
-
-    try {
-      musikcubeService.start();
-    } catch (e) {
-      console.warn('[Backend] MusikcubeService start notice:', e.message);
     }
 
     try {
@@ -162,7 +151,6 @@ class Backend {
   shutdown() {
     libraryService.stopFolderWatcher();
     streamServer.stop();
-    musikcubeService.stop();
     mprisService.stop();
   }
 }

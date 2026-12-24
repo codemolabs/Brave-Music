@@ -4,15 +4,12 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-let shell = null;
-let safeStorage = null;
-let app = null;
-try {
-  const electron = require('electron');
-  shell = electron.shell;
-  safeStorage = electron.safeStorage;
-  app = electron.app;
-} catch (e) {}
+const { SecretVault } = require('./SecretVault');
+const getElectron = require('../config/electronBridge');
+const electron = getElectron();
+const shell = electron?.shell || null;
+const safeStorage = electron?.safeStorage || null;
+const app = electron?.app || null;
 
 class OAuthPKCEService {
   constructor() {
@@ -21,10 +18,11 @@ class OAuthPKCEService {
       : path.join(process.env.HOME || os.homedir(), '.config', 'brave-music');
     
     if (!fs.existsSync(this.userDataPath)) {
-      try { fs.mkdirSync(this.userDataPath, { recursive: true }); } catch (e) {}
+      try { fs.mkdirSync(this.userDataPath, { recursive: true, mode: 0o700 }); } catch (e) {}
     }
 
     this.vaultPath = path.join(this.userDataPath, 'auth_vault.enc');
+    this.vault = new SecretVault({ userDataPath: this.userDataPath, safeStorage });
     this.activeLoopbackServer = null;
   }
 
@@ -46,70 +44,15 @@ class OAuthPKCEService {
   }
 
   // =========================================================================
-  // SECURE TOKEN VAULT (safeStorage + AES-256-GCM fallback)
+  // SECURE TOKEN VAULT (safeStorage + random 256-bit key AES-256-GCM fallback)
   // =========================================================================
 
-  _getFallbackKey() {
-    let machineId = '';
-    try { machineId = fs.readFileSync('/etc/machine-id', 'utf8').trim(); } catch (e) {}
-    if (!machineId) {
-      try { machineId = fs.readFileSync('/var/lib/dbus/machine-id', 'utf8').trim(); } catch (e) {}
-    }
-    const seed = machineId || os.hostname() + '-' + os.userInfo().username;
-    return crypto.createHash('sha256').update(seed + '-brave-music-key-2026').digest();
-  }
-
   _encrypt(plainText) {
-    if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
-      try {
-        const encrypted = safeStorage.encryptString(plainText);
-        return { mode: 'safeStorage', data: encrypted.toString('base64') };
-      } catch (e) {
-        console.warn('[OAuthPKCE] safeStorage encrypt failed, using fallback:', e.message);
-      }
-    }
-
-    const key = this._getFallbackKey();
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    let enc = cipher.update(plainText, 'utf8', 'base64');
-    enc += cipher.final('base64');
-    const tag = cipher.getAuthTag();
-    return {
-      mode: 'aes-256-gcm',
-      iv: iv.toString('base64'),
-      tag: tag.toString('base64'),
-      data: enc
-    };
+    return this.vault.encryptString(plainText);
   }
 
   _decrypt(obj) {
-    if (!obj || !obj.data) return null;
-    if (obj.mode === 'safeStorage') {
-      try {
-        const buf = Buffer.from(obj.data, 'base64');
-        return safeStorage.decryptString(buf);
-      } catch (e) {
-        console.warn('[OAuthPKCE] safeStorage decrypt failed:', e.message);
-        return null;
-      }
-    }
-    if (obj.mode === 'aes-256-gcm') {
-      try {
-        const key = this._getFallbackKey();
-        const iv = Buffer.from(obj.iv, 'base64');
-        const tag = Buffer.from(obj.tag, 'base64');
-        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-        decipher.setAuthTag(tag);
-        let dec = decipher.update(obj.data, 'base64', 'utf8');
-        dec += decipher.final('utf8');
-        return dec;
-      } catch (e) {
-        console.warn('[OAuthPKCE] AES-256-GCM decrypt failed:', e.message);
-        return null;
-      }
-    }
-    return null;
+    return this.vault.decryptObject(obj, { allowLegacyMachineId: true }).plainText;
   }
 
   _loadVault() {
@@ -117,8 +60,13 @@ class OAuthPKCEService {
     try {
       const raw = fs.readFileSync(this.vaultPath, 'utf8');
       const parsed = JSON.parse(raw);
-      const decrypted = this._decrypt(parsed);
-      return decrypted ? JSON.parse(decrypted) : {};
+      const { plainText, migratedLegacy } = this.vault.decryptObject(parsed, { allowLegacyMachineId: true });
+      if (!plainText) return {};
+      const decoded = JSON.parse(plainText);
+      if (migratedLegacy) {
+        this._saveVault(decoded);
+      }
+      return decoded;
     } catch (e) {
       console.warn('[OAuthPKCE] Error loading token vault:', e.message);
       return {};
@@ -127,10 +75,7 @@ class OAuthPKCEService {
 
   _saveVault(data) {
     try {
-      const plain = JSON.stringify(data);
-      const enc = this._encrypt(plain);
-      fs.writeFileSync(this.vaultPath, JSON.stringify(enc, null, 2), { mode: 0o600 });
-      return true;
+      return this.vault.writeJson(this.vaultPath, data);
     } catch (e) {
       console.error('[OAuthPKCE] Error saving token vault:', e.message);
       return false;

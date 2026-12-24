@@ -4,6 +4,10 @@ const path = require('path');
 const rootDir = path.resolve(__dirname, '..');
 const electronPath = require('electron');
 const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+delete env.CHROME_DESKTOP;
+delete env.GIO_LAUNCHED_DESKTOP_FILE;
+delete env.GIO_LAUNCHED_DESKTOP_FILE_PID;
 
 if (process.platform === 'linux') {
   const bundledBinDir = path.join(rootDir, 'backend', 'bin');

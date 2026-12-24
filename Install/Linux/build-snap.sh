@@ -9,10 +9,10 @@ FF_EXTRACT_TMP="$SCRIPT_DIR/dist/ff-extract-tmp"
 OUTPUT_SNAP="$SCRIPT_DIR/brave-music_${VERSION}_amd64.snap"
 APP_DIR="$STAGE_DIR/opt/brave-music"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/brave-music"
-FF_DEB="$CACHE_DIR/firefox-auth.deb"
+FF_DEB=""
 
 cleanup() {
-  rm -rf "$STAGE_DIR" "$FF_EXTRACT_TMP" "$FF_DEB.tmp"
+  rm -rf "$STAGE_DIR" "$FF_EXTRACT_TMP" "${FF_DEB:+$FF_DEB.tmp}"
   rmdir "$SCRIPT_DIR/dist" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -23,6 +23,7 @@ if [[ ! -x "$ROOT_DIR/node_modules/electron/dist/electron" ]]; then
 fi
 
 echo "=== Building Brave Music Electron + Rust Snap v${VERSION} ==="
+(cd "$ROOT_DIR/backend/bin" && sha256sum -c CHECKSUMS.sha256)
 cargo test --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml"
 cargo build --release --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml" --bin brave-music-engine
 cp "$ROOT_DIR/crates/brave-music-core/target/release/brave-music-engine" "$ROOT_DIR/backend/bin/brave-music-engine"
@@ -45,20 +46,23 @@ chmod -R a+rX "$APP_DIR"
 # Stage genuine Mozilla Firefox auth browser so strict Snap confinement uses a real
 # non-Electron sign-in window for Google/YouTube/Spotify instead of Electron BrowserWindow.
 mkdir -p "$CACHE_DIR"
-if [[ ! -s "$FF_DEB" && -s "/tmp/firefox-auth.deb" ]]; then
-  cp "/tmp/firefox-auth.deb" "$FF_DEB"
+echo "Resolving and verifying Mozilla Firefox Linux package for Snap auth browser..."
+IFS=$'\t' read -r LATEST_FF_PATH LATEST_FF_SHA256 < <(
+  curl -fsSL --retry 3 "https://packages.mozilla.org/apt/dists/mozilla/main/binary-amd64/Packages" \
+    | awk '/^Package: firefox$/{f=1} f && /^Filename:/{fn=$2} f && /^SHA256:/{sha=$2} f && /^$/{f=0} END{if (fn && sha) printf "%s\t%s\n", fn, sha}'
+)
+if [[ -z "${LATEST_FF_PATH:-}" || ! "${LATEST_FF_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "Failed to resolve verified Mozilla Firefox package metadata from packages.mozilla.org" >&2
+  exit 1
 fi
-if [[ ! -s "$FF_DEB" ]]; then
-  echo "Fetching Mozilla Firefox Linux package for Snap auth browser..."
-  LATEST_FF_PATH="$(curl -fsSL --retry 3 "https://packages.mozilla.org/apt/dists/mozilla/main/binary-amd64/Packages" \
-    | awk '/^Package: firefox$/{f=1} f && /^Filename:/{fn=$2} f && /^$/{f=0} END{print fn}')"
-  if [[ -z "$LATEST_FF_PATH" ]]; then
-    echo "Failed to resolve Mozilla Firefox package path from packages.mozilla.org" >&2
-    exit 1
-  fi
+FF_DEB="$CACHE_DIR/firefox-auth-${LATEST_FF_SHA256:0:16}.deb"
+if [[ ! -s "$FF_DEB" ]] || ! printf '%s  %s\n' "$LATEST_FF_SHA256" "$FF_DEB" | sha256sum -c - >/dev/null 2>&1; then
+  rm -f "$CACHE_DIR"/firefox-auth*.deb "$CACHE_DIR"/firefox-auth*.tmp
   curl -fsSL --retry 3 -o "$FF_DEB.tmp" "https://packages.mozilla.org/apt/${LATEST_FF_PATH}"
+  printf '%s  %s\n' "$LATEST_FF_SHA256" "$FF_DEB.tmp" | sha256sum -c -
   mv "$FF_DEB.tmp" "$FF_DEB"
 fi
+printf '%s  %s\n' "$LATEST_FF_SHA256" "$FF_DEB" | sha256sum -c -
 
 rm -rf "$FF_EXTRACT_TMP" "$APP_DIR/auth-browser"
 mkdir -p "$FF_EXTRACT_TMP"

@@ -1,12 +1,15 @@
 {
   "name": "@codemolabs/brave-music",
   "productName": "brave-music",
-  "version": "1.0.38-r",
+  "version": "1.0.39-r",
   "description": "Brave Music desktop music player with native Spotify & YouTube Music streaming, compiled Rust core engine, and offline downloads",
   "main": "main.js",
+  "bin": {
+    "brave-music": "bin/brave-music.js"
+  },
   "scripts": {
-    "start": "bash ./run.sh",
-    "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && node --check main.js && node --check preload.js && node --check src/js/app.js && node --check src/js/provider-download-float.js",
+    "start": "node scripts/start.js",
+    "test": "cargo test --manifest-path crates/brave-music-core/Cargo.toml && (cd backend/bin && sha256sum -c CHECKSUMS.sha256) && node --check main.js && node --check preload.js && node --check bin/brave-music.js && node --check src/js/app.js && node --check src/js/provider-download-float.js && node --check src/js/webview-shields.js && node --test test/*.test.js",
     "build:rust": "cargo build --release --manifest-path crates/brave-music-core/Cargo.toml --bin brave-music-engine",
     "build:snap": "bash Install/Linux/build-snap.sh",
     "build:deb": "bash Install/Linux/build-deb.sh",
@@ -32,6 +35,7 @@
   "files": [
     "main.js",
     "preload.js",
+    "bin/",
     "crates/",
     "backend/",
     "src/",
@@ -42,11 +46,7 @@
   ],
   "dependencies": {
     "electron": "git+https://github.com/castlabs/electron-releases.git#v45.5.0+wvcus",
-    "ws": "^8.22.0"
-  },
-  "optionalDependencies": {
-    "dbus-next": "^0.10.2",
-    "mpris-service": "^2.1.2"
+    "ws": "^8.23.4"
   },
   "author": "Codemo Open Source Labs <cosl@codemoteams.org>",
   "license": "GPL-3.0-or-later",

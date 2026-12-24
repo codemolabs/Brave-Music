@@ -5,13 +5,12 @@ const os = require('os');
 const net = require('net');
 const http = require('http');
 const WebSocket = require('ws');
-let session = null;
-let app = null;
-try {
-  const electron = require('electron');
-  session = electron.session;
-  app = electron.app;
-} catch (e) {}
+const { SecretVault } = require('./SecretVault');
+const getElectron = require('../config/electronBridge');
+const electron = getElectron();
+const session = electron?.session || null;
+const app = electron?.app || null;
+const safeStorage = electron?.safeStorage || null;
 
 const SHARED_PARTITION = 'persist:bravemusic';
 
@@ -22,9 +21,10 @@ class YTMDevtoolsAuthService {
       : path.join(process.env.HOME || os.homedir(), '.config', 'brave-music');
     
     if (!fs.existsSync(this.userDataPath)) {
-      try { fs.mkdirSync(this.userDataPath, { recursive: true }); } catch (e) {}
+      try { fs.mkdirSync(this.userDataPath, { recursive: true, mode: 0o700 }); } catch (e) {}
     }
 
+    this.vault = new SecretVault({ userDataPath: this.userDataPath, safeStorage });
     this.ytmProfileDir = path.join(this.userDataPath, 'ytm-auth-profile');
     this.spotifyProfileDir = path.join(this.userDataPath, 'spotify-auth-profile');
     this.ytmSessionPath = path.join(this.userDataPath, 'ytmusic_session.json');
@@ -347,7 +347,7 @@ class YTMDevtoolsAuthService {
 
     if (checkYtm && hasYtmLogin && ytmCookies.length > 0) {
       try {
-        fs.writeFileSync(this.ytmSessionPath, JSON.stringify(ytmCookies, null, 2), { mode: 0o600 });
+        this.vault.writeJson(this.ytmSessionPath, ytmCookies);
       } catch (e) {}
       if (!accounts.youtube || !accounts.youtube.authenticated) {
         this.saveUserAccount('youtube', {
@@ -362,7 +362,7 @@ class YTMDevtoolsAuthService {
 
     if (checkSpotify && hasSpotifyLogin && spotifyCookies.length > 0) {
       try {
-        fs.writeFileSync(this.spotifySessionPath, JSON.stringify(spotifyCookies, null, 2), { mode: 0o600 });
+        this.vault.writeJson(this.spotifySessionPath, spotifyCookies);
       } catch (e) {}
       if (!accounts.spotify || !accounts.spotify.authenticated) {
         this.saveUserAccount('spotify', {
@@ -410,7 +410,7 @@ class YTMDevtoolsAuthService {
       try {
         const port = await this.getFreePort();
         const profileDir = isSpotify ? this.spotifyProfileDir : this.ytmProfileDir;
-        fs.mkdirSync(profileDir, { recursive: true });
+        fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
         this._cleanProfileLocks(profileDir);
 
         // When continuing a Spotify OAuth redirect into Google, seed Spotify CSRF cookies into Chrome before navigation.
@@ -422,7 +422,7 @@ class YTMDevtoolsAuthService {
         let spawnError = null;
         const child = spawn(externalBrowser.path, [
           `--remote-debugging-port=${port}`,
-          '--remote-allow-origins=*',
+          '--remote-debugging-address=127.0.0.1',
           `--user-data-dir=${profileDir}`,
           `--app=${initialUrl}`,
           '--window-size=560,720',
@@ -974,7 +974,7 @@ class YTMDevtoolsAuthService {
           req.on('error', reject);
           req.setTimeout(1500, () => { req.destroy(); reject(new Error('timeout')); });
         });
-        if (version && version.webSocketDebuggerUrl) {
+        if (version && version.webSocketDebuggerUrl && /^ws:\/\/127\.0\.0\.1:\d+\//.test(version.webSocketDebuggerUrl)) {
           return version.webSocketDebuggerUrl;
         }
       } catch (_) {}
@@ -1002,7 +1002,7 @@ class YTMDevtoolsAuthService {
 
         if (Array.isArray(targets) && targets.length > 0) {
           const page = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl) || targets[0];
-          if (page && page.webSocketDebuggerUrl) {
+          if (page && page.webSocketDebuggerUrl && /^ws:\/\/127\.0\.0\.1:\d+\//.test(page.webSocketDebuggerUrl)) {
             return page;
           }
         }
@@ -1470,11 +1470,11 @@ class YTMDevtoolsAuthService {
       } catch (e) {}
     }
 
-    // Save persistent backup snapshot for instant startup loading
+    // Save encrypted session snapshot for instant startup loading
     const sessionFilePath = isSpotify ? this.spotifySessionPath : this.ytmSessionPath;
     try {
-      fs.writeFileSync(sessionFilePath, JSON.stringify(relevantCookies, null, 2), { mode: 0o600 });
-      console.log(`[CDP-Auth] Saved ${relevantCookies.length} cookies snapshot to ${sessionFilePath}`);
+      this.vault.writeJson(sessionFilePath, relevantCookies);
+      console.log(`[CDP-Auth] Saved ${relevantCookies.length} encrypted cookies snapshot to ${sessionFilePath}`);
     } catch (e) {
       console.warn('[CDP-Auth] Error saving session snapshot:', e.message);
     }
@@ -1616,16 +1616,13 @@ class YTMDevtoolsAuthService {
     if (fs.existsSync(this.ytmSessionPath)) {
       try {
         const alreadyAuthenticated = await hasLiveCookies('youtube.com', ['LOGIN_INFO']);
+        const cookies = this.vault.readJson(this.ytmSessionPath, []);
         if (alreadyAuthenticated) {
           ytmRestored = true;
-        } else {
-          const raw = fs.readFileSync(this.ytmSessionPath, 'utf8');
-          const cookies = JSON.parse(raw);
-          if (Array.isArray(cookies) && cookies.length > 0) {
-            await this._injectCdpCookies(cookies, 'youtube');
-            console.log(`[CDP-Auth] Restored ${cookies.length} persisted YouTube Music cookies on startup.`);
-            ytmRestored = true;
-          }
+        } else if (Array.isArray(cookies) && cookies.length > 0) {
+          await this._injectCdpCookies(cookies, 'youtube');
+          console.log(`[CDP-Auth] Restored ${cookies.length} persisted YouTube Music cookies on startup.`);
+          ytmRestored = true;
         }
       } catch (e) {
         console.warn('[CDP-Auth] Error restoring YouTube session:', e.message);
@@ -1636,16 +1633,13 @@ class YTMDevtoolsAuthService {
     if (fs.existsSync(this.spotifySessionPath)) {
       try {
         const alreadyAuthenticated = await hasLiveCookies('spotify.com', ['sp_dc']);
+        const cookies = this.vault.readJson(this.spotifySessionPath, []);
         if (alreadyAuthenticated) {
           spotifyRestored = true;
-        } else {
-          const raw = fs.readFileSync(this.spotifySessionPath, 'utf8');
-          const cookies = JSON.parse(raw);
-          if (Array.isArray(cookies) && cookies.length > 0) {
-            await this._injectCdpCookies(cookies, 'spotify');
-            console.log(`[CDP-Auth] Restored ${cookies.length} persisted Spotify cookies on startup.`);
-            spotifyRestored = true;
-          }
+        } else if (Array.isArray(cookies) && cookies.length > 0) {
+          await this._injectCdpCookies(cookies, 'spotify');
+          console.log(`[CDP-Auth] Restored ${cookies.length} persisted Spotify cookies on startup.`);
+          spotifyRestored = true;
         }
       } catch (e) {
         console.warn('[CDP-Auth] Error restoring Spotify session:', e.message);

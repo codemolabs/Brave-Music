@@ -1,12 +1,8 @@
-let shell;
-try {
-  shell = require('electron').shell;
-} catch (e) {
-  shell = {
-    openPath: async () => '',
-    showItemInFolder: () => {}
-  };
-}
+const getElectron = require('../config/electronBridge');
+const shell = getElectron()?.shell || {
+  openPath: async () => '',
+  showItemInFolder: () => {}
+};
 const path = require('path');
 const fs = require('fs');
 const config = require('../config/appConfig');

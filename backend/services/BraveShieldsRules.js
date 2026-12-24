@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
 const os = require('os');
+const braveShieldsRules = require('./BraveShieldsRules');
 
 // Official Brave Shields Adblock Engine & Rule Sourcing
 class BraveShieldsRules {
@@ -49,10 +49,17 @@ class BraveShieldsRules {
     ]);
 
     this.blockedHosts = new Set();
-    this.blockedPathSnippets = [];
+    this.blockedHostPathRules = [];
     for (const rule of this.blockedDomains) {
-      if (rule.includes('/')) this.blockedPathSnippets.push(rule);
-      else this.blockedHosts.add(rule);
+      const slashIdx = rule.indexOf('/');
+      if (slashIdx !== -1) {
+        this.blockedHostPathRules.push({
+          host: rule.slice(0, slashIdx).toLowerCase(),
+          pathPrefix: rule.slice(slashIdx).toLowerCase()
+        });
+      } else {
+        this.blockedHosts.add(rule.toLowerCase());
+      }
     }
 
     this.initLocalBraveEngine();
@@ -75,14 +82,12 @@ class BraveShieldsRules {
             if (err || !buffer) return;
             try {
               const str = buffer.toString('utf8', 0, Math.min(buffer.length, 1024 * 1024));
-              const matches = str.match(/[a-z0-9.-]+\.(doubleclick\.net|googlesyndication\.com|googleadservices\.com|moatads\.com|quantserve\.com|spotify\.com\/ad)/gi);
+              const matches = str.match(/[a-z0-9.-]+\.(doubleclick\.net|googlesyndication\.com|googleadservices\.com|moatads\.com|quantserve\.com)/gi);
               if (matches) {
                 for (const m of matches) {
                   const clean = m.toLowerCase();
-                  this.blockedDomains.add(clean);
-                  if (clean.includes('/')) {
-                    if (!this.blockedPathSnippets.includes(clean)) this.blockedPathSnippets.push(clean);
-                  } else {
+                  if (/^[a-z0-9.-]+$/.test(clean)) {
+                    this.blockedDomains.add(clean);
                     this.blockedHosts.add(clean);
                   }
                 }
@@ -95,83 +100,153 @@ class BraveShieldsRules {
     });
   }
 
-  isAuthUrl(targetUrl) {
-    if (!targetUrl || typeof targetUrl !== 'string') return false;
-    const lower = targetUrl.toLowerCase();
-    return lower.includes('accounts.google.') ||
-           lower.includes('accounts.youtube.') ||
-           lower.includes('myaccount.google.') ||
-           lower.includes('apis.google.') ||
-           lower.includes('oauth2.googleapis.') ||
-           lower.includes('identitytoolkit.googleapis.') ||
-           lower.includes('securetoken.googleapis.') ||
-           lower.includes('play.google.com') ||
-           lower.includes('clients6.google.com') ||
-           lower.includes('gstatic.com') ||
-           lower.includes('google.com/recaptcha') ||
-           lower.includes('recaptcha.net') ||
-           lower.includes('hcaptcha.com') ||
-           lower.includes('arkoselabs.com') ||
-           lower.includes('funcaptcha.com') ||
-           lower.includes('geetest.com') ||
-           lower.includes('challenges.cloudflare.') ||
-           (lower.includes('cloudflare.com') && (lower.includes('turnstile') || lower.includes('cdn-cgi'))) ||
-           lower.includes('consent.google.com') ||
-           lower.includes('/servicelogin') ||
-           lower.includes('/signin') ||
-           lower.includes('/v3/signin') ||
-           lower.includes('/identifier') ||
-           lower.includes('/challenge') ||
-           lower.includes('/captcha') ||
-           lower.includes('/verify') ||
-           lower.includes('/turnstile') ||
-           lower.includes('/oauth') ||
-           lower.includes('appleid.apple.com') ||
-           lower.includes('facebook.com') ||
-           lower.includes('accounts.spotify.') ||
-           lower.includes('challenge.spotify.') ||
-           (lower.includes('spotify.com') && (lower.includes('/login') || lower.includes('/signup') || lower.includes('/authorize')));
+  parseHttpUrl(targetUrl) {
+    if (!targetUrl || typeof targetUrl !== 'string') return null;
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
   }
 
-  // O(1) label-suffix check against blockedHosts + small path snippet scan
-  isUrlBlocked(targetUrl) {
-    if (!targetUrl || typeof targetUrl !== 'string') return false;
-    if (this.isAuthUrl(targetUrl)) return false;
+  hostMatches(host, root) {
+    return host === root || host.endsWith(`.${root}`);
+  }
 
-    const lower = targetUrl.toLowerCase();
+  isGoogleAuthUrl(targetUrl) {
+    const parsed = this.parseHttpUrl(targetUrl);
+    if (!parsed) return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      /^accounts\.google\.[a-z.]{2,6}$/.test(host) ||
+      host === 'accounts.youtube.com' ||
+      /^myaccount\.google\.[a-z.]{2,6}$/.test(host) ||
+      host === 'consent.google.com' ||
+      host === 'gds.google.com'
+    );
+  }
 
-    // Whitelist Spotify internal infrastructure to prevent triggering React player crash
-    if (lower.includes('spotify.com') ||
-        lower.includes('spclient.wg.spotify.com') ||
-        lower.includes('spotifycdn.com') ||
-        lower.includes('scdn.co') ||
-        lower.includes('audio-ak-spotify')) {
-      return false;
-    }
+  isSpotifyInfraHost(host) {
+    return (
+      this.hostMatches(host, 'spotify.com') ||
+      this.hostMatches(host, 'spotifycdn.com') ||
+      this.hostMatches(host, 'scdn.co') ||
+      this.hostMatches(host, 'pscdn.co') ||
+      host.startsWith('audio-ak-spotify')
+    );
+  }
 
-    // Fast check for YouTube ad segments
-    if (lower.includes('youtube.com/pagead/') ||
-        lower.includes('youtube.com/api/stats/ads') ||
-        lower.includes('youtube.com/ptracking') ||
-        lower.includes('youtube.com/youtubei/v1/log_event') ||
-        (lower.includes('googlevideo.com/videoplayback') && (lower.includes('&adformat=') || lower.includes('&oad=')))) {
+  // Strictly match hostname (and host-scoped paths) so third-party trackers cannot bypass via /signin, /verify, or /oauth query strings.
+  isAuthUrl(targetUrl) {
+    const parsed = this.parseHttpUrl(targetUrl);
+    if (!parsed) return false;
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+
+    if (this.isGoogleAuthUrl(targetUrl)) return true;
+
+    const exactAuthHosts = [
+      'apis.google.com',
+      'oauth2.googleapis.com',
+      'identitytoolkit.googleapis.com',
+      'securetoken.googleapis.com',
+      'play.google.com',
+      'clients2.google.com',
+      'clients4.google.com',
+      'clients6.google.com',
+      'challenges.cloudflare.com',
+      'appleid.apple.com',
+      'login.live.com',
+      'accounts.spotify.com',
+      'challenge.spotify.com'
+    ];
+    if (exactAuthHosts.includes(host)) return true;
+
+    const suffixAuthHosts = [
+      'gstatic.com',
+      'recaptcha.net',
+      'hcaptcha.com',
+      'arkoselabs.com',
+      'funcaptcha.com',
+      'geetest.com'
+    ];
+    if (suffixAuthHosts.some((root) => this.hostMatches(host, root))) return true;
+
+    if (/^(?:www\.)?google\.[a-z.]{2,6}$/.test(host) && pathname.startsWith('/recaptcha')) {
       return true;
     }
 
-    try {
-      const parsed = new URL(targetUrl);
-      const host = parsed.hostname.toLowerCase();
-      if (this.blockedHosts.has(host)) return true;
-      let idx = host.indexOf('.');
-      while (idx !== -1) {
-        const parent = host.slice(idx + 1);
-        if (this.blockedHosts.has(parent)) return true;
-        idx = host.indexOf('.', idx + 1);
+    if (this.hostMatches(host, 'cloudflare.com') &&
+        (pathname.startsWith('/cdn-cgi/challenge') || pathname.includes('/turnstile'))) {
+      return true;
+    }
+
+    if ((host === 'facebook.com' || host === 'www.facebook.com' || host === 'm.facebook.com') &&
+        (pathname.startsWith('/login') || /^\/(?:v[\d.]+\/)?dialog\/oauth/.test(pathname))) {
+      return true;
+    }
+
+    if ((host === 'open.spotify.com' || host === 'www.spotify.com' || host === 'spotify.com') &&
+        (pathname.startsWith('/login') ||
+         pathname.startsWith('/signup') ||
+         pathname.startsWith('/authorize') ||
+         pathname.startsWith('/oauth') ||
+         pathname.startsWith('/challenge') ||
+         /^\/intl-[a-z-]+\/(?:login|signup|authorize)/.test(pathname))) {
+      return true;
+    }
+
+    if ((host === 'music.youtube.com' || host === 'www.youtube.com' || host === 'youtube.com') &&
+        (pathname.startsWith('/signin') || pathname.startsWith('/servicelogin'))) {
+      return true;
+    }
+
+    return false;
+  }
+
+  // O(1) label-suffix check against blockedHosts + host-scoped path rules
+  isUrlBlocked(targetUrl) {
+    const parsed = this.parseHttpUrl(targetUrl);
+    if (!parsed) return false;
+    if (this.isAuthUrl(targetUrl)) return false;
+
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+
+    // Preserve Spotify first-party/CDN infrastructure cleanly by hostname (never via query string substrings)
+    if (this.isSpotifyInfraHost(host)) {
+      return false;
+    }
+
+    if (this.hostMatches(host, 'youtube.com') &&
+        (pathname.startsWith('/pagead/') ||
+         pathname.startsWith('/api/stats/ads') ||
+         pathname.startsWith('/ptracking') ||
+         pathname.startsWith('/youtubei/v1/log_event'))) {
+      return true;
+    }
+
+    if (host.endsWith('.googlevideo.com') &&
+        pathname.startsWith('/videoplayback') &&
+        (parsed.searchParams.has('adformat') || parsed.searchParams.has('oad'))) {
+      return true;
+    }
+
+    if (this.blockedHosts.has(host)) return true;
+    let idx = host.indexOf('.');
+    while (idx !== -1) {
+      const parent = host.slice(idx + 1);
+      if (this.blockedHosts.has(parent)) return true;
+      idx = host.indexOf('.', idx + 1);
+    }
+
+    for (const rule of this.blockedHostPathRules) {
+      if (this.hostMatches(host, rule.host) && pathname.startsWith(rule.pathPrefix)) {
+        return true;
       }
-      for (const snippet of this.blockedPathSnippets) {
-        if (lower.includes(snippet)) return true;
-      }
-    } catch (e) {}
+    }
 
     return false;
   }

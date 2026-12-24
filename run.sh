@@ -4,8 +4,11 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-# Launching from Electron-based terminals sets ELECTRON_RUN_AS_NODE=1
+# Launching from Electron-based terminals sets ELECTRON_RUN_AS_NODE=1 and CHROME_DESKTOP
 unset ELECTRON_RUN_AS_NODE
+unset CHROME_DESKTOP
+unset GIO_LAUNCHED_DESKTOP_FILE
+unset GIO_LAUNCHED_DESKTOP_FILE_PID
 
 export PATH="$DIR/backend/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 export LD_LIBRARY_PATH="$DIR/backend/bin:${LD_LIBRARY_PATH:-}"

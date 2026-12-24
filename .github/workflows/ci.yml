@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Test, Verify Checksums & Security Audit
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (skip Electron download in unit CI)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --ignore-scripts
+
+      - name: Verify shell script syntax
+        run: |
+          bash -n run.sh backend/bin/node snap/brave-music-snap Install/Linux/build-deb.sh Install/Linux/build-snap.sh
+
+      - name: Run Rust, binary checksum, syntax, and security tests
+        run: npm test
+
+      - name: Run dependency vulnerability audit
+        run: npm audit --audit-level=high

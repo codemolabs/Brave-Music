@@ -2,16 +2,15 @@ const { execFile, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { shell, session } = require('electron');
+const getElectron = require('../config/electronBridge');
+const electron = getElectron();
+const shell = electron?.shell || null;
+const session = electron?.session || null;
 const config = require('../config/appConfig');
 
 const SHARED_PARTITION = 'persist:bravemusic';
 
 class AuthSyncService {
-  constructor() {
-    this.tempCookieFile = path.join(os.tmpdir(), `brave_music_sync_${process.pid}.txt`);
-  }
-
   getRealHomeDir() {
     if (process.env.SNAP_REAL_HOME && fs.existsSync(process.env.SNAP_REAL_HOME)) {
       return process.env.SNAP_REAL_HOME;

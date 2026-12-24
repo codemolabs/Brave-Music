@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Launching from Electron-based terminals sets ELECTRON_RUN_AS_NODE=1
+# Launching from Electron-based terminals sets ELECTRON_RUN_AS_NODE=1 and CHROME_DESKTOP
 unset ELECTRON_RUN_AS_NODE
+unset CHROME_DESKTOP
+unset GIO_LAUNCHED_DESKTOP_FILE
+unset GIO_LAUNCHED_DESKTOP_FILE_PID
 
 APP_DIR="${SNAP}/opt/brave-music"
 export PATH="$APP_DIR/backend/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
