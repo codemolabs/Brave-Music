@@ -109,6 +109,15 @@ class Backend {
     ipcMain.handle('get-shield-stats', () => shieldsController.getStats());
     ipcMain.handle('reset-shield-stats', () => shieldsController.resetStats());
     ipcMain.handle('record-ad-blocked', (event, payload) => shieldsController.recordAdBlocked(event, payload));
+    if (typeof ipcMain.on === 'function') {
+      ipcMain.on('shields-get-page-payload', (event, pageUrl) => {
+        try {
+          event.returnValue = shieldsController.getPagePayload(pageUrl);
+        } catch (_) {
+          event.returnValue = { cssText: '', injectedScript: '', hideSelectors: [], native: false };
+        }
+      });
+    }
 
     // Musikcube Audio Engine
     ipcMain.handle('get-musikcube-status', () => musikcubeService.getStatus());

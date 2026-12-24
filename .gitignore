@@ -10,6 +10,8 @@ bin/*
 !bin/brave-music.js
 !backend/bin/
 !backend/bin/**
+backend/bin/brave_shields.node
+brave-shields-native/target/
 tools/
 Install/Linux/dist/
 *.deb

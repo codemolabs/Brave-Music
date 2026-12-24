@@ -222,3 +222,109 @@ test('Launcher, CDP auth, and leftover removal checks pass', () => {
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'test-castlabs.js')), false);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'test-widevine-ready.js')), false);
 });
+
+test('BraveShieldsRules native adblock-rust aggressive engine and World-0 webview-shields initialize cleanly', () => {
+  const rules = require('../backend/services/BraveShieldsRules');
+  const status = rules.getEngineStatus();
+  assert.equal(status.native, true, 'Expected compiled brave-shields-native (adblock-rust) addon');
+  assert.equal(status.aggressive, true);
+  assert.ok(status.rulesCount > 100000, `Expected >100k Brave filter rules, got ${status.rulesCount}`);
+  assert.ok(status.resourcesCount >= 200, `Expected >=200 scriptlet/redirect resources, got ${status.resourcesCount}`);
+
+  // YouTube & Google ad endpoints must block cleanly while keeping playback & auth intact
+  assert.equal(
+    rules.evaluateRequest('https://googleads.g.doubleclick.net/pagead/id', 'https://music.youtube.com/', 'script', 'GET').blocked,
+    true
+  );
+  assert.equal(
+    rules.evaluateRequest('https://music.youtube.com/youtubei/v1/player/ad_break?key=test', 'https://music.youtube.com/', 'xhr', 'POST').blocked,
+    true
+  );
+  assert.equal(
+    rules.evaluateRequest('https://r3---sn.googlevideo.com/videoplayback?id=1&oad=1', 'https://music.youtube.com/', 'media', 'GET').blocked,
+    true
+  );
+  assert.equal(
+    rules.evaluateRequest('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', 'https://music.youtube.com/', 'xhr', 'POST').blocked,
+    false
+  );
+  assert.equal(
+    rules.evaluateRequest('https://accounts.google.com/ServiceLogin', 'https://music.youtube.com/', 'mainFrame', 'GET').blocked,
+    false
+  );
+
+  // Spotify ad endpoints must block/redirect without blocking normal Web Player infra
+  const spAd = rules.evaluateRequest('https://spclient.wg.spotify.com/ad-logic/flashconfig', 'https://open.spotify.com/', 'xhr', 'GET');
+  assert.equal(spAd.blocked, true);
+  assert.ok(spAd.redirect);
+  assert.equal(
+    rules.evaluateRequest('https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy', 'https://open.spotify.com/', 'mainFrame', 'GET').blocked,
+    false
+  );
+
+  // YouTube Music cosmetic + scriptlet injection payload must compile cleanly
+  const ytmCosmetics = rules.getCosmeticResources('https://music.youtube.com/watch?v=test');
+  assert.equal(ytmCosmetics.native, true);
+  assert.ok(ytmCosmetics.hideSelectors.includes('ytmusic-upsell-dialog-renderer'));
+  assert.equal(ytmCosmetics.cssText.includes(':has-text('), false, 'Procedural :has-text must not break pure CSS stylesheet');
+  assert.ok(ytmCosmetics.injectedScript.includes('jsonPrune'), 'Expected jsonPrune scriptlet for YTM');
+  assert.doesNotThrow(() => new Function(ytmCosmetics.injectedScript));
+
+  // Serializing runShields for World 0 must NOT throw ReferenceError (e.g. hostMatchesRoot)
+  const webviewShieldsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'js', 'webview-shields.js'), 'utf8');
+  const runShieldsMatch = webviewShieldsSrc.match(/function runShields\(nativePayload\) \{[\s\S]*?\n\}\n(?=\n\/\/ Bootstrap)/);
+  assert.ok(runShieldsMatch, 'runShields definition missing');
+
+  const addedStyles = [];
+  const docStub = {
+    hidden: false,
+    head: { appendChild: (el) => addedStyles.push(el) },
+    documentElement: null,
+    createElement: () => ({ id: '', textContent: '' }),
+    addEventListener: () => {}
+  };
+  const world0Sandbox = {
+    URL,
+    WeakSet,
+    Set,
+    Date,
+    Object,
+    Array,
+    JSON,
+    Event: function Event() {},
+    Headers: function Headers() { return { delete() {} }; },
+    Response: function Response() {},
+    XMLHttpRequest: { prototype: { open() {}, send() {} } },
+    HTMLMediaElement: { prototype: { play() {} } },
+    MutationObserver: function MutationObserver() { return { observe() {}, disconnect() {} }; },
+    navigator: { sendBeacon: () => true },
+    fetch: async () => ({}),
+    open: () => null,
+    addEventListener: () => {},
+    setTimeout: () => 0,
+    setInterval: () => 0,
+    console: { log() {}, debug() {}, warn() {}, error() {} },
+    location: { hostname: 'music.youtube.com', href: 'https://music.youtube.com/' },
+  };
+  world0Sandbox.window = world0Sandbox;
+  world0Sandbox.self = world0Sandbox;
+  world0Sandbox.top = world0Sandbox;
+  world0Sandbox.document = docStub;
+
+  assert.doesNotThrow(() => {
+    vm.runInNewContext(
+      `(${runShieldsMatch[0]})(${JSON.stringify({ cssText: ytmCosmetics.cssText, native: true })});`,
+      world0Sandbox
+    );
+  });
+  assert.equal(world0Sandbox.__BRAVE_SHIELDS_INITIALIZED__, true);
+  assert.equal(world0Sandbox.__BRAVE_SHIELDS_ENGINE__, 'adblock-rust-aggressive');
+  assert.equal(addedStyles.length, 1);
+
+  // Confirm JSON.parse World-0 hook scrubs adPlacements/playerAds/adSlots immediately
+  const cleanedParsed = world0Sandbox.JSON.parse('{"videoDetails":{"title":"Song"},"adPlacements":[{"x":1}],"playerAds":[{"y":2}],"adSlots":[{"z":3}]}');
+  assert.equal(cleanedParsed.videoDetails.title, 'Song');
+  assert.equal('adPlacements' in cleanedParsed, false);
+  assert.equal('playerAds' in cleanedParsed, false);
+  assert.equal('adSlots' in cleanedParsed, false);
+});

@@ -19,10 +19,13 @@ if [[ ! -x "$ROOT_DIR/node_modules/electron/dist/electron" ]]; then
   exit 1
 fi
 
-echo "=== Building Brave Music Rust Core Engine + Debian Package v${VERSION} ==="
+echo "=== Building Brave Music Rust Core & Shields Engine + Debian Package v${VERSION} ==="
 (cd "$ROOT_DIR/backend/bin" && sha256sum -c CHECKSUMS.sha256)
+(cd "$ROOT_DIR/backend/shields" && sha256sum -c CHECKSUMS.sha256)
 cargo test --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml"
+cargo test --manifest-path "$ROOT_DIR/crates/brave-shields-native/Cargo.toml"
 cargo build --release --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml" --bin brave-music-engine
+cargo build --release --manifest-path "$ROOT_DIR/crates/brave-shields-native/Cargo.toml"
 cp "$ROOT_DIR/crates/brave-music-core/target/release/brave-music-engine" "$ROOT_DIR/backend/bin/brave-music-engine"
 chmod 755 "$ROOT_DIR/backend/bin/brave-music-engine"
 
@@ -84,6 +87,8 @@ chmod 755 "$BUILD_DIR/DEBIAN/postinst"
 cp "$ROOT_DIR/main.js" "$ROOT_DIR/preload.js" "$ROOT_DIR/package.json" "$ROOT_DIR/LICENSE" "$APP_DIR/"
 cp -a "$ROOT_DIR/src" "$APP_DIR/"
 cp -a "$ROOT_DIR/backend" "$APP_DIR/"
+cp "$ROOT_DIR/crates/brave-shields-native/target/release/libbrave_shields_native.so" "$APP_DIR/backend/bin/brave_shields.node"
+chmod 755 "$APP_DIR/backend/bin/brave_shields.node"
 cp -a "$ROOT_DIR/node_modules" "$APP_DIR/"
 rm -rf "$APP_DIR/node_modules/electron"
 cp -a "$ROOT_DIR/node_modules/electron/dist" "$APP_DIR/electron"

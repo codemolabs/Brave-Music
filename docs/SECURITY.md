@@ -8,7 +8,7 @@ Codemo Open Source Labs (Codemo OSL) takes the security and privacy of Brave Mus
 
 | Version | Supported | Status |
 | :--- | :--- | :--- |
-| `1.0.x` | Yes | Active Security Release (`1.0.39-r`) |
+| `1.0.x` | Yes | Active Security Release (`1.0.40-r`) |
 | `< 1.0` | No | Unsupported Development Builds |
 
 ---
@@ -33,7 +33,7 @@ Do not open public GitHub issues for undisclosed vulnerabilities.
 ### Chromium Process & Preload Isolation (`main.js`, `preload.js`)
 - Brave Music runs on pinned CastLabs Electron (`45.5.0+wvcus`) with `contextIsolation: true` and `nodeIntegration: false` for renderer surfaces.
 - Only explicitly typed IPC wrappers exposed via `contextBridge.exposeInMainWorld('braveApi', ...)` in `preload.js` cross from renderer code to the main/backend processes.
-- Streaming providers run inside an isolated Electron session partition (`persist:bravemusic`) with declarative hostname-scoped network ad/tracker blocking (`AdBlockService`, `BraveShieldsRules`), debounced DOM filters (`src/js/webview-shields.js`), and strict `will-attach-webview` security property enforcement.
+- Streaming providers run inside an isolated Electron session partition (`persist:bravemusic`) with native `adblock-rust` (`0.14.0` Aggressive mode) + `resources.json` scriptlets (`crates/brave-shields-native`, `AdBlockService`, `BraveShieldsRules`), CSP-safe `brave-shield://` ad redirects, World-0 document-start filtering (`src/js/webview-shields.js`), and strict `will-attach-webview` security property enforcement.
 - Both `.deb` installs (via `/etc/apparmor.d/brave-music` + setuid `chrome-sandbox`) and the `npm` CLI launcher (`bin/brave-music.js`) run with Chromium's sandbox enabled (`--no-sandbox` is not passed). Ubuntu Snap packages rely on `core24` strict AppArmor/seccomp confinement with `browser-support` (`allow-sandbox: false`).
 - Permissions (`PermissionPolicy`): `camera`, `microphone`, `location`, and `notifications` default to `'ask'` (never silently allowed), untrusted origins are always denied, dangerous capabilities (`display-capture`, `midi`, `idle-detection`, `window-management`) are blocked, and non-auth external links open in the user's system browser rather than inside the signed-in session.
 

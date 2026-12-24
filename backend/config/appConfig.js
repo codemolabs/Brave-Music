@@ -9,6 +9,8 @@ const THUMBNAILS_DIR = path.join(DATA_DIR, 'thumbnails');
 const DB_FILE = path.join(DATA_DIR, 'library.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const BUNDLED_BIN_DIR = path.resolve(__dirname, '..', 'bin');
+const SHIELDS_DIR = path.resolve(__dirname, '..', 'shields');
+const SHIELDS_CACHE_DIR = path.join(DATA_DIR, 'shields_cache');
 
 // Ensure necessary directories exist
 fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
@@ -115,6 +117,32 @@ function resolveRustEngineBinary() {
   return null;
 }
 
+// Locate compiled Rust Brave Shields N-API module
+function resolveBraveShieldsNative() {
+  const envPath = process.env.BRAVE_SHIELDS_NATIVE_PATH;
+  if (envPath && fs.existsSync(envPath)) return envPath;
+
+  const snapRoot = process.env.SNAP || '';
+  const libFile = process.platform === 'win32'
+    ? 'brave_shields_native.dll'
+    : process.platform === 'darwin'
+      ? 'libbrave_shields_native.dylib'
+      : 'libbrave_shields_native.so';
+  const candidatePaths = [
+    snapRoot ? path.join(snapRoot, 'opt', 'brave-music', 'backend', 'bin', 'brave_shields.node') : null,
+    path.join(BUNDLED_BIN_DIR, 'brave_shields.node'),
+    '/opt/brave-music/backend/bin/brave_shields.node',
+    path.resolve(__dirname, '..', '..', 'crates', 'brave-shields-native', 'target', 'release', libFile),
+    path.resolve(__dirname, '..', '..', 'crates', 'brave-shields-native', 'target', 'debug', libFile)
+  ];
+
+  for (const p of candidatePaths) {
+    if (p && fs.existsSync(p)) return p;
+  }
+
+  return null;
+}
+
 // Check if both ffmpeg and ffprobe are available for audio postprocessing
 function resolveFfmpegDir() {
   const snapRoot = process.env.SNAP || '';
@@ -163,6 +191,11 @@ const config = {
   paths: {
     dataDir: DATA_DIR,
     bundledBinDir: BUNDLED_BIN_DIR,
+    shieldsDir: SHIELDS_DIR,
+    shieldsCacheDir: SHIELDS_CACHE_DIR,
+    get braveShieldsNative() {
+      return resolveBraveShieldsNative();
+    },
     get downloadsDir() {
       return currentDownloadsDir;
     },

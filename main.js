@@ -1,9 +1,26 @@
-const { app, components, BrowserWindow, dialog, ipcMain, shell, session, Menu, screen } = require('electron');
+const { app, components, BrowserWindow, dialog, ipcMain, protocol, shell, session, Menu, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 if (app) {
   try {
     app.setPath('userData', path.join(app.getPath('appData'), 'brave-music'));
+  } catch (_) {}
+}
+if (protocol && typeof protocol.registerSchemesAsPrivileged === 'function') {
+  try {
+    protocol.registerSchemesAsPrivileged([
+      {
+        scheme: 'brave-shield',
+        privileges: {
+          standard: true,
+          secure: true,
+          bypassCSP: true,
+          supportFetchAPI: true,
+          stream: true,
+          corsEnabled: true,
+        },
+      },
+    ]);
   } catch (_) {}
 }
 const backend = require('./backend');
@@ -32,7 +49,7 @@ const DEFAULT_BROWSER_SETTINGS = {
   clipboard: true,
   popups: true,
   cookiesPolicy: 'all',
-  trackingProtection: false,
+  trackingProtection: true,
   localStorage: true,
   webgl: true,
   webrtc: true,
@@ -923,7 +940,38 @@ app.whenReady().then(async () => {
   }
 
   try {
+    braveShieldsRules.ensureInitialized({ aggressive: true });
+
+    const mountShieldProtocol = (targetSess) => {
+      if (!targetSess || !targetSess.protocol || typeof targetSess.protocol.handle !== 'function') return;
+      try {
+        targetSess.protocol.handle('brave-shield', (request) => {
+          const asset = braveShieldsRules.resolveShieldAsset(request.url);
+          if (!asset) {
+            return new Response('', { status: 404 });
+          }
+          return new Response(asset.buffer, {
+            status: 200,
+            headers: {
+              'Content-Type': asset.mimeType || 'text/plain',
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': '*',
+            },
+          });
+        });
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
+
     const s = session.fromPartition(SHARED_PARTITION);
+    const mountedShared = mountShieldProtocol(s);
+    const mountedDefault = mountShieldProtocol(session.defaultSession);
+    if (mountedShared || mountedDefault) {
+      braveShieldsRules.setShieldProtocolActive(true);
+    }
+
     s.setUserAgent(CHROME_USER_AGENT);
 
     const shieldsPreloadPath = path.join(__dirname, 'src', 'js', 'webview-shields.js');

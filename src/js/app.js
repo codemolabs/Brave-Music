@@ -4777,7 +4777,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clipboard: true,
     popups: true,
     cookiesPolicy: 'all',
-    trackingProtection: false,
+    trackingProtection: true,
     localStorage: true,
     webgl: true,
     webrtc: true,
@@ -4868,10 +4868,10 @@ document.addEventListener('DOMContentLoaded', () => {
     setCheck('perm-sw-video', currentBrowserSettings.videoPlayback && currentBrowserSettings.fullscreenEnabled);
     setCheck('perm-sw-drm', currentBrowserSettings.encryptedMedia);
     setCheck('perm-sw-clipboard', currentBrowserSettings.clipboard);
-    setVal('perm-sel-mic', currentBrowserSettings.microphone || 'allow');
+    setVal('perm-sel-mic', currentBrowserSettings.microphone || 'ask');
     setVal('perm-sel-cam', currentBrowserSettings.camera || 'ask');
     setVal('perm-sel-loc', currentBrowserSettings.location || 'ask');
-    setVal('perm-sel-notif', currentBrowserSettings.notifications || 'allow');
+    setVal('perm-sel-notif', currentBrowserSettings.notifications || 'ask');
     setVal('perm-sel-cookies', currentBrowserSettings.cookiesPolicy || 'all');
     setVal('perm-sel-hw', currentBrowserSettings.hardwareAcceleration || 'on_demand');
     applyWebviewZoomAndAudio();

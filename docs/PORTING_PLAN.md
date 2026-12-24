@@ -6,7 +6,7 @@
 
 **Plan owner:** Brave Music maintainers.
 
-**Current baseline:** Source version 1.0.39-r (Linux `.deb` & `.snap` on CastLabs Electron `45.5.0+wvcus` + `crates/brave-music-core`). Windows and Android builds remain future work.
+**Current baseline:** Source version 1.0.40-r (Linux `.deb` & `.snap` on CastLabs Electron `45.5.0+wvcus` + `crates/brave-music-core` + `crates/brave-shields-native`). Windows and Android builds remain future work.
 
 ## 1. Executive decision
 
@@ -391,3 +391,7 @@ Work through these ordered gates; the parenthesized status reflects this migrati
 
 - Removed bundled `backend/engine/musikcube/`, disabled `musikcubed` launch/termination in `MusikcubeService.js` and `backend/index.js` (eliminating unauthenticated `0.0.0.0:7905`/`7906` exposure), removed the `tauri-preview/` directory and root `test-*.js` probe scripts, and retained `crates/brave-music-core` + loopback `StreamServer.js` (`127.0.0.1`).
 - Replaced `mpris-service`/`dbus-next` transitive npm advisories with zero-dependency pure-Node `DBusWire` + `MprisService`, updated `ws` to `^8.23.4` (`0` npm audit vulnerabilities), encrypted token/cookie persistence via `SecretVault`, hardened `PermissionPolicy`, `BraveShieldsRules`, `webview-shields.js`, `bin/brave-music.js` (dropped `--no-sandbox`), `YTMDevtoolsAuthService.js` (dropped `--remote-allow-origins=*`), binary integrity (`backend/bin/CHECKSUMS.sha256` and Mozilla `SHA256` verification in `Install/Linux/build-snap.sh`), and added `.github/workflows/ci.yml` PR checks.
+
+### 2026-12-25 — v1.0.40-r Native Brave Shields (`adblock-rust` Aggressive)
+
+- Integrated Brave Software's official `adblock` v0.14.0 Rust engine (`crates/brave-shields-native`) with compressed upstream Brave Default, Privacy, First-Party Aggressive, uBlock Origin, and EasyList/EasyPrivacy bundles + `resources.json` scriptlets (`backend/shields/`), fixed World-0 `webview-shields.js` initialization, added CSP-safe `brave-shield://` ad redirects, and scrubbed `/youtubei/v1/{player,get_watch,next,browse}` ad payloads end-to-end.

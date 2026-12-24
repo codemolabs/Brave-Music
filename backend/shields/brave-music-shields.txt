@@ -1,0 +1,58 @@
+! Title: Brave Music Aggressive Shields (Brave Browser adblock-rust Supplement)
+! Description: Extends Brave Shields YouTube and Spotify filtering directly onto music.youtube.com and open.spotify.com.
+
+! YouTube Music: ensure ad-payload pruning & response replacement run identically to www.youtube.com
+music.youtube.com##+js(set, ytInitialPlayerResponse.adPlacements, undefined)
+music.youtube.com##+js(set, ytInitialPlayerResponse.playerAds, undefined)
+music.youtube.com##+js(set, ytInitialPlayerResponse.adSlots, undefined)
+music.youtube.com##+js(set, playerResponse.adPlacements, undefined)
+music.youtube.com##+js(json-prune, playerResponse.adPlacements playerResponse.playerAds playerResponse.adSlots playerResponse.adBreakHeartbeatParams adPlacements playerAds adSlots adBreakHeartbeatParams important)
+music.youtube.com##+js(json-prune-fetch-response, playerAds adPlacements adSlots adBreakHeartbeatParams playerResponse.playerAds playerResponse.adPlacements playerResponse.adSlots [].playerResponse.playerAds [].playerResponse.adPlacements [].playerResponse.adSlots, , propsToMatch, /\/youtubei\/v1\/(?:player|get_watch|next|browse)/)
+music.youtube.com##+js(json-prune-xhr-response, playerAds adPlacements adSlots adBreakHeartbeatParams playerResponse.playerAds playerResponse.adPlacements playerResponse.adSlots [].playerResponse.playerAds [].playerResponse.adPlacements [].playerResponse.adSlots, , propsToMatch, /\/youtubei\/v1\/(?:player|get_watch|next|browse)/)
+music.youtube.com##+js(trusted-rpfr, '"adPlacements"', '"no_ads"', player?)
+music.youtube.com##+js(trusted-rpfr, '"adPlacements"', '"no_ads"', get_watch?)
+music.youtube.com##+js(trusted-rpfr, '"adSlots"', '"no_ads"', player?)
+music.youtube.com##+js(trusted-rpfr, '"adSlots"', '"no_ads"', get_watch?)
+music.youtube.com##+js(trusted-rpfr, '"playerAds"', '"no_ads"', player?)
+music.youtube.com##+js(trusted-rpfr, '"playerAds"', '"no_ads"', get_watch?)
+music.youtube.com##+js(trusted-replace-xhr-response, '"adPlacements"', '"no_ads"', /\/youtubei\/v1\/(?:player|get_watch|next)/)
+music.youtube.com##+js(trusted-replace-xhr-response, '"adSlots"', '"no_ads"', /\/youtubei\/v1\/(?:player|get_watch|next)/)
+music.youtube.com##+js(trusted-replace-xhr-response, '"playerAds"', '"no_ads"', /\/youtubei\/v1\/(?:player|get_watch|next)/)
+music.youtube.com##+js(brave-video-bg-play)
+music.youtube.com##+js(brave-youtube-navigation-fix)
+music.youtube.com##+js(brave-fix)
+
+! YouTube Music: cosmetic suppression for ad & upsell containers
+music.youtube.com##ytmusic-upsell-dialog-renderer
+music.youtube.com##ytmusic-mealbar-promo-renderer
+music.youtube.com###mealbar-promo-renderer
+music.youtube.com##ytd-ad-slot-renderer
+music.youtube.com##ytd-in-feed-ad-layout-renderer
+
+! YouTube & Google Video Ad Endpoints
+||youtube.com/pagead/$important
+||youtube.com/api/stats/ads$important
+||youtube.com/ptracking$important
+||youtube.com/pcs/activeview$important
+||youtube.com/get_midroll_info$important
+||youtube.com/youtubei/v1/player/ad_break$important
+||youtube.com/youtubei/v1/log_event$important
+||googlevideo.com/initplayback?*oad=$important
+||googlevideo.com/videoplayback?*&adformat=$important
+||googlevideo.com/videoplayback?*&oad=$important
+||redirector.googlevideo.com/*source=dclk_video_ads$important
+
+! Spotify Web Player Aggressive Ad Rules
+||spotify.com/ads/$important
+||spotify.com/ad-logic/$important,redirect=noop.json
+||spclient.wg.spotify.com/ads/$important
+||spclient.wg.spotify.com/ad-logic/$important,redirect=noop.json
+||spclient.wg.spotify.com/melody/v1/check_preroll$important
+||spclient.wg.spotify.com/audio-stream-ad/$important
+||audio-ak-spotify-com.akamaized.net/ad/$important,redirect=noop-1s.mp4
+||audio-akp-spotify-com.akamaized.net/ad/$important,redirect=noop-1s.mp4
+||scdn.co/mp3-ad/$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
+||adstudio-assets.scdn.co^$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
+||pixel.byspotify.com^$important
+||spotify.com/gabo-receiver-service/public/v3/events$important
+||spotify.com/gabo-receiver-service/v3/events$important

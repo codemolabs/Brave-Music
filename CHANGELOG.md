@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.40-r] - 2026-12-25
+
+### Security & Ad Blocking
+- **Native Brave Browser `adblock-rust` Engine (`crates/brave-shields-native`, `BraveShieldsRules.js`)**: Embedded Brave Software's official `adblock` v0.14.0 Rust engine via a compiled N-API native module (`brave_shields.node`) with Aggressive mode enabled by default, loading official Brave Default, Privacy, First-Party Aggressive, uBlock Origin, and EasyList/EasyPrivacy filter bundles plus official `resources.json` scriptlets and `$redirect`/`$removeparam` actions (`185,000+` rules cached into `.dat` for fast startup).
+- **Fixed World-0 Webview Shields Crash & YouTube Music In-Flight Ad Bypass (`webview-shields.js`, `AdBlockService.js`, `main.js`)**: Eliminated a silent `ReferenceError: hostMatchesRoot is not defined` during World-0 `webFrame.executeJavaScript` injection that had disabled in-page protections on YouTube Music and Spotify, mounted Brave scriptlets & pure-CSS cosmetic selectors cleanly at `document_start`, scrubbed `adPlacements`/`playerAds`/`adSlots`/`adBreakHeartbeatParams` across `/youtubei/v1/player`, `/youtubei/v1/get_watch`, `/youtubei/v1/next`, `/youtubei/v1/browse`, `JSON.parse`, `Response.prototype.json/text`, and `XMLHttpRequest`, and registered a CSP-safe `brave-shield://` protocol for `$redirect=` ad replacements.
+- **Fixed Spotify & YouTube Ad Network Filtering (`BraveShieldsRules.js`, `brave-music-shields.txt`)**: Removed the early Spotify infra short-circuit so `/ads/`, `/ad-logic/`, `/melody/v1/check_preroll`, `/audio-stream-ad/`, `scdn.co/mp3-ad/`, `adstudio-assets.scdn.co`, and `pixel.byspotify.com` are blocked or redirected cleanly while preserving legitimate Spotify Web Player streaming.
+
+---
+
 ## [1.0.39-r] - 2026-12-25
 
 ### Security

@@ -1,4 +1,3 @@
-const config = require('../config/appConfig');
 const braveShieldsRules = require('./BraveShieldsRules');
 
 class AdBlockService {
@@ -6,9 +5,9 @@ class AdBlockService {
     this.blockedCount = 0;
     this.blockedDomains = new Map();
     this.shieldUpdateListeners = new Set();
+    this.attachedSessions = new WeakSet();
   }
 
-  // Register listener for shield counter updates
   onUpdate(callback) {
     this.shieldUpdateListeners.add(callback);
     return () => this.shieldUpdateListeners.delete(callback);
@@ -28,36 +27,72 @@ class AdBlockService {
     return braveShieldsRules.isAuthUrl(targetUrl);
   }
 
-  // Attach webRequest interceptors to an Electron session using Brave rules
+  resolveSourceUrl(details) {
+    if (details?.initiator && typeof details.initiator === 'string' && details.initiator.startsWith('http')) {
+      return details.initiator;
+    }
+    if (details?.referrer && typeof details.referrer === 'string' && details.referrer.startsWith('http')) {
+      return details.referrer;
+    }
+    try {
+      const wcUrl = details?.webContents?.getURL?.();
+      if (wcUrl && wcUrl.startsWith('http')) return wcUrl;
+    } catch (_) {}
+    if (details?.resourceType === 'mainFrame') {
+      return details.url;
+    }
+    return '';
+  }
+
+  // Attach webRequest interceptors to an Electron session using Brave adblock-rust engine
   attachToSession(targetSession) {
     if (!targetSession || !targetSession.webRequest) return;
+    if (this.attachedSessions.has(targetSession)) return;
+    this.attachedSessions.add(targetSession);
 
-    // Block advertising and tracking URLs while preserving auth, CAPTCHA, and Spotify infra
+    braveShieldsRules.ensureInitialized({ aggressive: true });
+
     targetSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
-      // 1. NEVER block, cancel, or inspect any authentication, CAPTCHA, or login flows
       if (this.isAuthUrl(details.url)) {
         return callback({ cancel: false });
       }
 
-      if (braveShieldsRules.isUrlBlocked(details.url)) {
-        this.blockedCount++;
+      const sourceUrl = this.resolveSourceUrl(details);
+      const evaluation = braveShieldsRules.evaluateRequest(
+        details.url,
+        sourceUrl,
+        details.resourceType || 'other',
+        details.method || 'GET'
+      );
 
+      if (evaluation.blocked) {
+        this.blockedCount++;
         try {
-          const parsedUrl = new URL(details.url);
-          const host = parsedUrl.hostname;
+          const host = new URL(details.url).hostname;
           this.blockedDomains.set(host, (this.blockedDomains.get(host) || 0) + 1);
-        } catch (e) {}
+        } catch (_) {}
 
         this.broadcast({
           count: this.blockedCount,
-          url: details.url
+          url: details.url,
         });
 
+        if (evaluation.redirect) {
+          return callback({ redirectURL: evaluation.redirect });
+        }
         return callback({ cancel: true });
+      }
+
+      if (evaluation.rewrittenUrl && evaluation.rewrittenUrl !== details.url) {
+        return callback({ redirectURL: evaluation.rewrittenUrl });
       }
 
       callback({ cancel: false });
     });
+  }
+
+  getPagePayload(pageUrl) {
+    return braveShieldsRules.getCosmeticResources(pageUrl);
   }
 
   recordAdBlocked(count = 1, source = 'in-page') {
@@ -75,7 +110,8 @@ class AdBlockService {
   getStats() {
     return {
       totalBlocked: this.blockedCount,
-      domains: Object.fromEntries(this.blockedDomains)
+      domains: Object.fromEntries(this.blockedDomains),
+      engine: braveShieldsRules.getEngineStatus(),
     };
   }
 

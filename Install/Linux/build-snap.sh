@@ -22,10 +22,13 @@ if [[ ! -x "$ROOT_DIR/node_modules/electron/dist/electron" ]]; then
   exit 1
 fi
 
-echo "=== Building Brave Music Electron + Rust Snap v${VERSION} ==="
+echo "=== Building Brave Music Electron + Rust Shields Snap v${VERSION} ==="
 (cd "$ROOT_DIR/backend/bin" && sha256sum -c CHECKSUMS.sha256)
+(cd "$ROOT_DIR/backend/shields" && sha256sum -c CHECKSUMS.sha256)
 cargo test --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml"
+cargo test --manifest-path "$ROOT_DIR/crates/brave-shields-native/Cargo.toml"
 cargo build --release --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.toml" --bin brave-music-engine
+cargo build --release --manifest-path "$ROOT_DIR/crates/brave-shields-native/Cargo.toml"
 cp "$ROOT_DIR/crates/brave-music-core/target/release/brave-music-engine" "$ROOT_DIR/backend/bin/brave-music-engine"
 chmod 755 "$ROOT_DIR/backend/bin/brave-music-engine"
 
@@ -34,12 +37,13 @@ mkdir -p "$STAGE_DIR/meta/gui" "$STAGE_DIR/meta/hooks" "$STAGE_DIR/bin" "$STAGE_
 
 cp "$ROOT_DIR/main.js" "$ROOT_DIR/preload.js" "$ROOT_DIR/package.json" "$ROOT_DIR/LICENSE" "$APP_DIR/"
 cp -a "$ROOT_DIR/src" "$ROOT_DIR/backend" "$ROOT_DIR/node_modules" "$APP_DIR/"
+cp "$ROOT_DIR/crates/brave-shields-native/target/release/libbrave_shields_native.so" "$APP_DIR/backend/bin/brave_shields.node"
 rm -rf "$APP_DIR/node_modules/electron"
 cp -a "$ROOT_DIR/node_modules/electron/dist" "$APP_DIR/electron"
 rm -f "$APP_DIR/electron/chrome-sandbox"
 
 chmod 755 "$APP_DIR/electron/electron"
-chmod 755 "$APP_DIR/backend/bin/brave-music-engine" "$APP_DIR/backend/bin/yt-dlp" "$APP_DIR/backend/bin/node" \
+chmod 755 "$APP_DIR/backend/bin/brave-music-engine" "$APP_DIR/backend/bin/brave_shields.node" "$APP_DIR/backend/bin/yt-dlp" "$APP_DIR/backend/bin/node" \
   "$APP_DIR/backend/bin/qjs" "$APP_DIR/backend/bin/ffmpeg" "$APP_DIR/backend/bin/ffprobe"
 chmod -R a+rX "$APP_DIR"
 

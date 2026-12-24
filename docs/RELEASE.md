@@ -2,6 +2,20 @@
 
 This document tracks official version releases, changelogs, binary checksums, and update schedules for Brave Music under Codemo Open Source Labs (Codemo OSL).
 
+### Release v1.0.40-r (Native Brave Browser `adblock-rust` Aggressive Shields & World-0 Protection)
+
+- **Release Tag**: `v1.0.40-r`
+- **Native Brave `adblock-rust` Engine (`crates/brave-shields-native`, `BraveShieldsRules.js`)**: Compiled Brave Software's `adblock` v0.14.0 Rust engine into a native N-API addon (`brave_shields.node`) running Aggressive mode with official Brave Default, Privacy, First-Party Aggressive, uBlock Origin, and EasyList/EasyPrivacy filter bundles plus `resources.json` scriptlets and `.dat` serialization cache (`185,000+` rules).
+- **World-0 Webview Shields & YouTube Music Ad-Payload Fix (`webview-shields.js`, `AdBlockService.js`, `main.js`)**: Resolved the silent `ReferenceError: hostMatchesRoot is not defined` inside World-0 `webFrame.executeJavaScript`, mounted Brave scriptlets & pure-CSS cosmetics cleanly at `document_start`, scrubbed `adPlacements`/`playerAds`/`adSlots`/`adBreakHeartbeatParams` across `/youtubei/v1/player`, `/get_watch`, `/next`, `/browse`, `JSON.parse`, `Response.prototype.json/text`, and `XMLHttpRequest`, and registered a CSP-safe `brave-shield://` protocol for `$redirect=` ad replacements.
+- **Spotify Ad Network Filtering (`BraveShieldsRules.js`, `brave-music-shields.txt`)**: Removed the broad Spotify infra bypass so `/ads/`, `/ad-logic/`, `/melody/v1/check_preroll`, `/audio-stream-ad/`, `scdn.co/mp3-ad/`, `adstudio-assets.scdn.co`, and `pixel.byspotify.com` are blocked or redirected without affecting legitimate streaming.
+- **Official Linux Packages & Checksums (SHA-256)**:
+  - **Debian Package (`.deb`)**: `Install/Linux/brave-music_1.0.40-r_amd64.deb`
+    - SHA-256: `9a0f076590735da697cc0988cb529def0e62f26a4d24cef1e95257b7e3780892`
+  - **Ubuntu Snap Package (`.snap`)**: `Install/Linux/brave-music_1.0.40-r_amd64.snap`
+    - SHA-256: `28139286072ac6fb3ffdba14cea089b472dece4fde31cdb6e474ef80fea442c9`
+
+---
+
 ### Release v1.0.39-r (Security Hardening, Zero-Vulnerability Dependencies & CI Gates)
 
 - **Release Tag**: `v1.0.39-r`

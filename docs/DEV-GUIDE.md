@@ -1,6 +1,6 @@
 # Developer Guide: Brave Music Architecture and Setup
 
-This guide describes the local development environment, verified runtime architecture, Rust core library, and Linux package build pipeline for Brave Music (`1.0.39-r`).
+This guide describes the local development environment, verified runtime architecture, Rust core library, and Linux package build pipeline for Brave Music (`1.0.40-r`).
 
 ---
 
@@ -71,9 +71,10 @@ graph TD
 3. **Controllers & Services (`backend/controllers/`, `backend/services/`)**
    - **Auth**: `AuthController.js`, `AuthSyncService.js`, `YTMDevtoolsAuthService.js` (external Chromium/Chrome DevTools Protocol sign-in on `.deb`/desktop via `_waitForCdpBrowserWs` / `_evaluateCdpAuthState` / `_injectCdpCookies`, plus bundled Mozilla Firefox non-Electron sign-in with live `cookies.sqlite` sync inside strict `.snap` confinement via `_startFirefoxAuthPopup`, and clean cookie removal via `logoutService`), plus `OAuthPKCEService.js`.
    - **Downloads & Library**: `DownloadController.js`, `DownloadService.js` (Spotify URL parsing, Pathfinder GraphQL, `sp_dc` session resolution, candidate-scored `ytsearch` matching, YouTube `RD` mix/playlist queues, ID3v2 tagging via `ffmpeg`, quiet cancellation via `cancelDownload`, and `getSmartRecommendations`), and `LibraryService.js` (`fs.watch` folder monitoring syncing external additions/deletions).
-   - **Shields & Playback**: `ShieldsController.js`, `AdBlockService.js`, `BraveShieldsRules.js`, `PermissionPolicy.js`, `SecretVault.js`, `StreamServer.js` (HTTP `206 Partial Content` loopback streaming), `MediaController.js`, `MediaService.js`, `MprisService.js` + `DBusWire.js` (`org.mpris.MediaPlayer2.bravemusic`), and disabled compatibility stub `MusikcubeService.js`.
-4. **Rust Core Crate (`crates/brave-music-core/`)**
-   - Pure Rust domain library (`src/lib.rs`, `src/library.rs`) compiled to `brave-music-engine` (`src/bin/brave-music-engine.rs`), providing disk reconciliation and atomic JSON saves (`save_atomic` via `tempfile`).
+   - **Shields & Playback**: `ShieldsController.js`, `AdBlockService.js`, `BraveShieldsRules.js` (native `adblock-rust` v0.14.0 N-API engine compiled from `crates/brave-shields-native/` using `backend/shields/` filter bundles), `PermissionPolicy.js`, `SecretVault.js`, `StreamServer.js` (HTTP `206 Partial Content` loopback streaming), `MediaController.js`, `MediaService.js`, `MprisService.js` + `DBusWire.js` (`org.mpris.MediaPlayer2.bravemusic`), and disabled compatibility stub `MusikcubeService.js`.
+4. **Rust Crates (`crates/brave-music-core/`, `crates/brave-shields-native/`)**
+   - `crates/brave-music-core`: Pure Rust domain library (`src/lib.rs`, `src/library.rs`) compiled to `brave-music-engine` (`src/bin/brave-music-engine.rs`), providing disk reconciliation and atomic JSON saves (`save_atomic` via `tempfile`).
+   - `crates/brave-shields-native`: Native Rust N-API binding to Brave Software's `adblock` v0.14.0 crate (`brave_shields.node`), compiling and caching official Brave/uAssets/EasyList filter bundles (`backend/shields/`) cleanly for Aggressive network blocking, `$redirect` substitutions, and World-0 scriptlets.
 
 ---
 
@@ -107,13 +108,13 @@ npm run build:rust
 ```bash
 npm run build:deb
 ```
-Verifies `backend/bin/CHECKSUMS.sha256`, builds and tests `crates/brave-music-core`, bundles CastLabs Electron (`electron/brave-music`), `src/`, `backend/`, AppArmor profile setup in `DEBIAN/postinst`, desktop entry, and hicolor icons into `Install/Linux/brave-music_1.0.39-r_amd64.deb`.
+Verifies `backend/bin/CHECKSUMS.sha256` and `backend/shields/CHECKSUMS.sha256`, builds and tests `crates/brave-music-core` + `crates/brave-shields-native` (`brave_shields.node`), bundles CastLabs Electron (`electron/brave-music`), `src/`, `backend/`, AppArmor profile setup in `DEBIAN/postinst`, desktop entry, and hicolor icons into `Install/Linux/brave-music_1.0.40-r_amd64.deb`.
 
 ### Ubuntu Snap Package (`.snap`)
 ```bash
 npm run build:snap
 ```
-Verifies `backend/bin/CHECKSUMS.sha256`, tests and builds `crates/brave-music-core`, stages CastLabs Electron + SHA-256-verified standalone Firefox `auth-browser` + `snap/brave-music-snap` + `snap/command-chain/` + `snap/hooks/configure` -> `meta/hooks/configure`, validates with `snap pack --check-skeleton`, and packs `Install/Linux/brave-music_1.0.39-r_amd64.snap`.
+Verifies `backend/bin/CHECKSUMS.sha256` and `backend/shields/CHECKSUMS.sha256`, tests and builds `crates/brave-music-core` + `crates/brave-shields-native`, stages CastLabs Electron + SHA-256-verified standalone Firefox `auth-browser` + `snap/brave-music-snap` + `snap/command-chain/` + `snap/hooks/configure` -> `meta/hooks/configure`, validates with `snap pack --check-skeleton`, and packs `Install/Linux/brave-music_1.0.40-r_amd64.snap`.
 
 ### Build Both Linux Packages
 ```bash
