@@ -5,8 +5,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 VERSION="$(node -p "require('$ROOT_DIR/package.json').version")"
 STAGE_DIR="$SCRIPT_DIR/dist/snap-stage"
+FF_EXTRACT_TMP="$SCRIPT_DIR/dist/ff-extract-tmp"
 OUTPUT_SNAP="$SCRIPT_DIR/brave-music_${VERSION}_amd64.snap"
 APP_DIR="$STAGE_DIR/opt/brave-music"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/brave-music"
+FF_DEB="$CACHE_DIR/firefox-auth.deb"
+
+cleanup() {
+  rm -rf "$STAGE_DIR" "$FF_EXTRACT_TMP" "$FF_DEB.tmp"
+  rmdir "$SCRIPT_DIR/dist" 2>/dev/null || true
+}
+trap cleanup EXIT
 
 if [[ ! -x "$ROOT_DIR/node_modules/electron/dist/electron" ]]; then
   echo "CastLabs Chromium runtime is missing. Run npm install before packaging." >&2
@@ -35,9 +44,7 @@ chmod -R a+rX "$APP_DIR"
 
 # Stage genuine Mozilla Firefox auth browser so strict Snap confinement uses a real
 # non-Electron sign-in window for Google/YouTube/Spotify instead of Electron BrowserWindow.
-CACHE_DIR="$SCRIPT_DIR/.cache"
 mkdir -p "$CACHE_DIR"
-FF_DEB="$CACHE_DIR/firefox-auth.deb"
 if [[ ! -s "$FF_DEB" && -s "/tmp/firefox-auth.deb" ]]; then
   cp "/tmp/firefox-auth.deb" "$FF_DEB"
 fi
@@ -53,7 +60,6 @@ if [[ ! -s "$FF_DEB" ]]; then
   mv "$FF_DEB.tmp" "$FF_DEB"
 fi
 
-FF_EXTRACT_TMP="$SCRIPT_DIR/dist/ff-extract-tmp"
 rm -rf "$FF_EXTRACT_TMP" "$APP_DIR/auth-browser"
 mkdir -p "$FF_EXTRACT_TMP"
 dpkg-deb -x "$FF_DEB" "$FF_EXTRACT_TMP"
@@ -191,5 +197,7 @@ snap pack --check-skeleton "$STAGE_DIR"
 echo "Packing Snap..."
 rm -f "$OUTPUT_SNAP"
 snap pack --compression=lzo "$STAGE_DIR" "$SCRIPT_DIR" --filename="brave-music_${VERSION}_amd64.snap"
+find "$SCRIPT_DIR" -maxdepth 1 -type f -name 'brave-music_*_amd64.snap' ! -name "brave-music_${VERSION}_amd64.snap" -delete
+cleanup
 echo "=== Created $OUTPUT_SNAP ==="
 ls -lh "$OUTPUT_SNAP"

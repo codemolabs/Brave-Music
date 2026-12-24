@@ -8,6 +8,12 @@ BUILD_DIR="$SCRIPT_DIR/dist/brave-music_${VERSION}_amd64"
 OUTPUT_DEB="$SCRIPT_DIR/brave-music_${VERSION}_amd64.deb"
 APP_DIR="$BUILD_DIR/opt/brave-music"
 
+cleanup() {
+  rm -rf "$BUILD_DIR"
+  rmdir "$SCRIPT_DIR/dist" 2>/dev/null || true
+}
+trap cleanup EXIT
+
 if [[ ! -x "$ROOT_DIR/node_modules/electron/dist/electron" ]]; then
   echo "CastLabs Chromium runtime is missing. Run npm install before packaging." >&2
   exit 1
@@ -19,7 +25,7 @@ cargo build --release --manifest-path "$ROOT_DIR/crates/brave-music-core/Cargo.t
 cp "$ROOT_DIR/crates/brave-music-core/target/release/brave-music-engine" "$ROOT_DIR/backend/bin/brave-music-engine"
 chmod 755 "$ROOT_DIR/backend/bin/brave-music-engine"
 
-rm -rf "$SCRIPT_DIR/dist"
+rm -rf "$BUILD_DIR"
 mkdir -p "$APP_DIR" "$BUILD_DIR/DEBIAN" "$BUILD_DIR/usr/bin" \
   "$BUILD_DIR/usr/share/applications" "$BUILD_DIR/usr/share/icons/hicolor/scalable/apps" \
   "$BUILD_DIR/usr/share/pixmaps"
@@ -135,5 +141,7 @@ done
 
 echo "Packaging original Brave Music Chromium + Widevine + Rust .deb..."
 dpkg-deb -Zgzip -z1 --root-owner-group --build "$BUILD_DIR" "$OUTPUT_DEB"
+find "$SCRIPT_DIR" -maxdepth 1 -type f -name 'brave-music_*_amd64.deb' ! -name "brave-music_${VERSION}_amd64.deb" -delete
+cleanup
 echo "=== Created $OUTPUT_DEB ==="
 ls -lh "$OUTPUT_DEB"

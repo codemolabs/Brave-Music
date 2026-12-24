@@ -1,2 +1,2 @@
 642af4ebc25bca696ae913ab351a82eebf0232e5e50d678608ff630120e83144  brave-music_1.0.38-r_amd64.deb
-85fcc1a2ff5d4d2d09d096d39b49d986e29b9131b84b7  brave-music_1.0.38-r_amd64.snap
+85fcc1a2ff5d4d2d09d096d39b49d986e428fc1e7259cd7cb80e29b9131b84b7  brave-music_1.0.38-r_amd64.snap
